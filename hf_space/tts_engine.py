@@ -138,14 +138,20 @@ class HybridNeuralTTS:
                 from kokoro_onnx import Kokoro
 
                 opts = ort.SessionOptions()
-                opts.intra_op_num_threads = int(os.environ.get("KOKORO_THREADS", "4"))
+                opts.intra_op_num_threads = int(os.environ.get("KOKORO_THREADS", "2"))
                 opts.inter_op_num_threads = 1
                 opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                avail = ort.get_available_providers()
+                if os.environ.get("KOKORO_USE_GPU") == "1" and "CUDAExecutionProvider" in avail:
+                    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+                else:
+                    providers = ["CPUExecutionProvider"]
                 sess = ort.InferenceSession(
                     self.kokoro_model_path,
                     sess_options=opts,
-                    providers=["CPUExecutionProvider"],
+                    providers=providers,
                 )
+                print(f"[TTS] Kokoro ONNX providers active: {sess.get_providers()}", flush=True)
                 self._kokoro = Kokoro.from_session(sess, self.kokoro_voices_path)
                 self.kokoro_ready = True
         except Exception as e:

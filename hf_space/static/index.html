@@ -1168,9 +1168,22 @@ function drawRadar(state) {
 }
 
 // =========================================================================
-// 4. BACKEND TRANSPORT (SUPPORTS BOTH ZEROGPU GRADIO 5 & FASTAPI)
+// 4. BACKEND TRANSPORT (SUPPORTS PERSISTENT COLAB FASTAPI SSE & ZEROGPU GRADIO 5)
 // =========================================================================
-let transportMode = 'gradio'; // 'gradio' (/gradio_api/call/...) or 'fastapi' (/api/...)
+const URL_PARAMS = new URLSearchParams(window.location.search);
+const REMOTE_API_BASE = (URL_PARAMS.get('api') || '').replace(/\/+$/, '');
+const ARENA_KEY = URL_PARAMS.get('key') || '';
+if (ARENA_KEY && window.history && window.history.replaceState) {
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.searchParams.delete('key');
+  window.history.replaceState({}, '', cleanUrl.toString());
+}
+const IS_GRADIO_HOST = window.location.href.includes('file=static/index.html') && !REMOTE_API_BASE;
+let transportMode = IS_GRADIO_HOST ? 'gradio' : 'fastapi'; // 'fastapi' (Colab SSE) or 'gradio' (ZeroGPU)
+
+function _apiHeaders(extra = {}) {
+  return ARENA_KEY ? { ...extra, 'X-Arena-Secret': ARENA_KEY } : { ...extra };
+}
 
 async function callGradioAPI(apiName, args = [], onFrame = null) {
   const postRes = await fetch(`/gradio_api/call/${apiName}`, {
@@ -1230,35 +1243,75 @@ async function callGradioAPI(apiName, args = [], onFrame = null) {
   }
 }
 
-async function apiGetMeta() {
+async function callFastAPIStream(url, bodyObj, onFrame = null) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 58000);
   try {
-    const d = await callGradioAPI('get_meta', []);
-    transportMode = 'gradio';
-    return d;
-  } catch {
-    const [rSc, rVo, rSt] = await Promise.all([
-      fetch('/api/scenarios'),
-      fetch('/api/voices'),
-      fetch('/api/status'),
-    ]);
-    if (!rSc.ok) throw new Error('Backend unavailable');
-    transportMode = 'fastapi';
-    return {
-      scenarios: (await rSc.json()).scenarios,
-      voices: (await rVo.json()).voices,
-      status: await rSt.json(),
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: _apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(bodyObj),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error(`Stream HTTP ${res.status}`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let carry = '';
+    let finalPayload = null;
+
+    const handleLine = (line) => {
+      if (!line.startsWith('data:')) return;
+      const raw = line.slice(5).trim();
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed.error) throw new Error(parsed.error);
+      if (onFrame) onFrame(parsed, parsed.type === 'final');
+      if (parsed.type === 'final') finalPayload = parsed;
     };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      carry += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = carry.indexOf('\n')) !== -1) {
+        const line = carry.slice(0, nl).replace(/\r$/, '');
+        carry = carry.slice(nl + 1);
+        if (line) handleLine(line);
+      }
+    }
+    if (carry.trim()) handleLine(carry.trim());
+    if (finalPayload !== null) return finalPayload;
+    throw new Error('Stream ended without final payload');
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function apiGetMeta() {
+  if (!IS_GRADIO_HOST) {
+    try {
+      const r = await fetch(`${REMOTE_API_BASE}/api/meta`, { headers: _apiHeaders() });
+      if (r.ok) {
+        transportMode = 'fastapi';
+        return await r.json();
+      }
+    } catch {}
+  }
+  const d = await callGradioAPI('get_meta', []);
+  transportMode = 'gradio';
+  return d;
 }
 
 async function apiStartGame(scenarioId, voiceId, enableTts) {
   if (transportMode === 'gradio') {
     return await callGradioAPI('start_game', [scenarioId, voiceId, Boolean(enableTts)]);
   }
-  const r = await fetch('/api/game/start', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const r = await fetch(`${REMOTE_API_BASE}/api/game/start`, {
+    method: 'POST', headers: _apiHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ scenario_id: scenarioId, voice_id: voiceId, enable_tts: enableTts }),
   });
+  if (!r.ok) throw new Error(`Start HTTP ${r.status}`);
   return await r.json();
 }
 
@@ -1266,15 +1319,11 @@ async function apiPlayTurn(sessionId, scenarioId, userText, voiceId, enableTts, 
   if (transportMode === 'gradio') {
     return await callGradioAPI('play_turn', [sessionId, scenarioId, userText, voiceId, Boolean(enableTts)], onFrame);
   }
-  const r = await fetch('/api/game/turn', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, scenario_id: scenarioId, user_text: userText, voice_id: voiceId, enable_tts: enableTts }),
-  });
-  if (!r.ok) {
-    const err = await r.json().catch(() => ({ detail: r.statusText }));
-    throw new Error(err.detail || r.statusText);
-  }
-  return await r.json();
+  return await callFastAPIStream(
+    `${REMOTE_API_BASE}/api/game/turn_stream`,
+    { session_id: sessionId, scenario_id: scenarioId, user_text: userText, voice_id: voiceId, enable_tts: Boolean(enableTts) },
+    onFrame
+  );
 }
 
 // =========================================================================

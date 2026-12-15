@@ -969,11 +969,11 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             lora_telemetry=tel_list,
         )
 
-    def _format_messages(self, messages: List[Dict[str, str]]) -> str:
+    def _format_messages(self, messages: List[Dict[str, str]], enable_thinking: bool = True) -> str:
         if hasattr(self.tokenizer, "apply_chat_template") and getattr(self.tokenizer, "chat_template", None):
             try:
                 return self.tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True, enable_thinking=True
+                    messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
                 )
             except TypeError:
                 return self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
@@ -1226,10 +1226,17 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         # 2. Prefill pass
         input_ids, attn_mask = self._tokenize_batch([prompt], max_length=2048, pad_left=True)
         in_think_initially = False
-        tail = input_ids[:, max(0, input_ids.shape[1] - 4) :]
-        if self.think_start_id is not None and bool((tail[0] == self.think_start_id).any().item()):
-            affective_state.phase_counters[0, 0] = 1
-            in_think_initially = True
+        tail_list = input_ids[0, max(0, input_ids.shape[1] - 8) :].tolist()
+        if self.think_start_id is not None and self.think_start_id in tail_list:
+            last_start = len(tail_list) - 1 - tail_list[::-1].index(self.think_start_id)
+            last_end = (
+                len(tail_list) - 1 - tail_list[::-1].index(self.think_end_id)
+                if (self.think_end_id is not None and self.think_end_id in tail_list)
+                else -1
+            )
+            if last_start > last_end:
+                affective_state.phase_counters[0, 0] = 1
+                in_think_initially = True
 
         prefill_pos = attn_mask.long().cumsum(dim=-1) - 1
         prefill_pos.masked_fill_(attn_mask == 0, 0)
@@ -1270,7 +1277,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         generated: List[int] = []
         visible_toks: List[int] = []
         entropies: List[float] = []
-        seen_think_end = not in_think_initially
+        in_think = in_think_initially
         prev_vis_str = ""
 
         next_logits = prefill_out.logits[:, -1, :]
@@ -1328,13 +1335,14 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 break
             generated.append(pick)
 
-            if not seen_think_end:
-                if self.think_end_id is not None and pick == self.think_end_id:
-                    seen_think_end = True
-            else:
+            if self.think_start_id is not None and pick == self.think_start_id:
+                in_think = True
+            elif self.think_end_id is not None and pick == self.think_end_id:
+                in_think = False
+            elif not in_think:
                 visible_toks.append(pick)
                 vis_str = self.tokenizer.decode(visible_toks, skip_special_tokens=True).lstrip()
-                if len(vis_str) > len(prev_vis_str):
+                if not vis_str.endswith("\ufffd") and len(vis_str) > len(prev_vis_str):
                     delta = vis_str[len(prev_vis_str) :]
                     prev_vis_str = vis_str
                     yield {

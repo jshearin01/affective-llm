@@ -278,7 +278,7 @@ def api_play_turn(
         history.append({"role": "user", "content": user_text.strip()})
 
         st = AffectiveLimbicState.from_serializable(rec.state_payload, device=MODEL.device)
-        prompt = MODEL._format_messages(history)
+        prompt = MODEL._format_messages(history, enable_thinking=False)
 
         aff_dict: Dict[str, Any] = (rec.last_telemetry or {}).get("state", {})
         pacing_dict: Dict[str, Any] = {}
@@ -309,8 +309,8 @@ def api_play_turn(
                     affective_state=st,
                     user_message_for_appraisal=user_text.strip(),
                     do_sample=True,
-                    max_new_tokens_cap=135,
-                    think_budget_cap=32,
+                    max_new_tokens_cap=95,
+                    think_budget_cap=0,
                 ):
                     kind = ev["event"]
                     if kind == "appraisal":
