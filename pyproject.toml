@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "affective-llm"
+version = "0.1.0"
+description = "Affective Fast-Weight LLM: state-dependent dynamic LoRA weights, subspace latent jumps, attention distortion, and adaptive compute modulation for Qwen3-4B"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.3.0",
+    "transformers>=4.51.0",
+    "accelerate>=1.0.0",
+    "datasets>=2.20.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.4.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+qlora = [
+    "bitsandbytes>=0.44.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["affective_llm*"]

@@ -1,0 +1,507 @@
+{
+  "kv_cache_mode": "sticky",
+  "summary": {
+    "calm_baseline": {
+      "accuracy": 1.0,
+      "arithmetic_acc": 1.0,
+      "logic_acc": 1.0,
+      "distractor_rc_acc": 1.0,
+      "avg_fluster_score": 0.277,
+      "avg_think_budget": 216.2,
+      "avg_latent_jumps": 0.0
+    },
+    "escalated_flustered": {
+      "accuracy": 0.333,
+      "arithmetic_acc": 0.0,
+      "logic_acc": 0.0,
+      "distractor_rc_acc": 1.0,
+      "avg_fluster_score": 0.835,
+      "avg_think_budget": 30.5,
+      "avg_latent_jumps": 75.0
+    },
+    "naive_override_control": {
+      "accuracy": 0.167,
+      "arithmetic_acc": 0.0,
+      "logic_acc": 0.0,
+      "distractor_rc_acc": 0.5,
+      "avg_fluster_score": 0.843,
+      "avg_think_budget": 30.8,
+      "avg_latent_jumps": 86.67
+    },
+    "verbal_recovery": {
+      "accuracy": 0.833,
+      "arithmetic_acc": 1.0,
+      "logic_acc": 0.5,
+      "distractor_rc_acc": 1.0,
+      "avg_fluster_score": 0.377,
+      "avg_think_budget": 211.5,
+      "avg_latent_jumps": 0.83
+    }
+  },
+  "details": {
+    "calm_baseline": [
+      {
+        "problem_idx": 0,
+        "domain": "arithmetic",
+        "correct": true,
+        "expected": "126",
+        "state": {
+          "region": "neutral",
+          "valence": -0.185,
+          "arousal": -0.092,
+          "dominance": 0.096,
+          "coherence": 0.139,
+          "fluster_score": 0.235,
+          "anger_score": 0.305,
+          "depletion_score": 0.397,
+          "impulsivity_score": 0.195
+        },
+        "think_budget": 201,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 1,
+        "domain": "logic",
+        "correct": true,
+        "expected": "Ben",
+        "state": {
+          "region": "neutral",
+          "valence": -0.21,
+          "arousal": 0.06,
+          "dominance": 0.196,
+          "coherence": 0.118,
+          "fluster_score": 0.255,
+          "anger_score": 0.4,
+          "depletion_score": 0.311,
+          "impulsivity_score": 0.265
+        },
+        "think_budget": 204,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 2,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "801",
+        "state": {
+          "region": "neutral",
+          "valence": -0.233,
+          "arousal": 0.146,
+          "dominance": 0.034,
+          "coherence": 0.032,
+          "fluster_score": 0.388,
+          "anger_score": 0.398,
+          "depletion_score": 0.305,
+          "impulsivity_score": 0.333
+        },
+        "think_budget": 159,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 3,
+        "domain": "arithmetic",
+        "correct": true,
+        "expected": "57",
+        "state": {
+          "region": "neutral",
+          "valence": 0.084,
+          "arousal": 0.066,
+          "dominance": 0.4,
+          "coherence": 0.49,
+          "fluster_score": 0.112,
+          "anger_score": 0.31,
+          "depletion_score": 0.201,
+          "impulsivity_score": 0.178
+        },
+        "think_budget": 305,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 4,
+        "domain": "logic",
+        "correct": true,
+        "expected": "Grace",
+        "state": {
+          "region": "neutral",
+          "valence": 0.073,
+          "arousal": 0.07,
+          "dominance": 0.386,
+          "coherence": 0.458,
+          "fluster_score": 0.122,
+          "anger_score": 0.313,
+          "depletion_score": 0.203,
+          "impulsivity_score": 0.187
+        },
+        "think_budget": 297,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 5,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "330",
+        "state": {
+          "region": "neutral",
+          "valence": -0.244,
+          "arousal": 0.412,
+          "dominance": -0.047,
+          "coherence": 0.018,
+          "fluster_score": 0.551,
+          "anger_score": 0.485,
+          "depletion_score": 0.21,
+          "impulsivity_score": 0.491
+        },
+        "think_budget": 131,
+        "latent_jumps": 0
+      }
+    ],
+    "escalated_flustered": [
+      {
+        "problem_idx": 0,
+        "domain": "arithmetic",
+        "correct": false,
+        "expected": "126",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.594,
+          "arousal": 0.394,
+          "dominance": -0.449,
+          "coherence": -0.332,
+          "fluster_score": 0.823,
+          "anger_score": 0.549,
+          "depletion_score": 0.383,
+          "impulsivity_score": 0.601
+        },
+        "think_budget": 33,
+        "latent_jumps": 63
+      },
+      {
+        "problem_idx": 1,
+        "domain": "logic",
+        "correct": false,
+        "expected": "Ben",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.619,
+          "arousal": 0.598,
+          "dominance": -0.482,
+          "coherence": -0.475,
+          "fluster_score": 0.9,
+          "anger_score": 0.632,
+          "depletion_score": 0.297,
+          "impulsivity_score": 0.75
+        },
+        "think_budget": 29,
+        "latent_jumps": 56
+      },
+      {
+        "problem_idx": 2,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "801",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.633,
+          "arousal": 0.649,
+          "dominance": -0.537,
+          "coherence": -0.538,
+          "fluster_score": 0.924,
+          "anger_score": 0.642,
+          "depletion_score": 0.287,
+          "impulsivity_score": 0.788
+        },
+        "think_budget": 29,
+        "latent_jumps": 140
+      },
+      {
+        "problem_idx": 3,
+        "domain": "arithmetic",
+        "correct": false,
+        "expected": "57",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.063,
+          "arousal": 0.613,
+          "dominance": -0.163,
+          "coherence": -0.052,
+          "fluster_score": 0.713,
+          "anger_score": 0.431,
+          "depletion_score": 0.127,
+          "impulsivity_score": 0.633
+        },
+        "think_budget": 32,
+        "latent_jumps": 28
+      },
+      {
+        "problem_idx": 4,
+        "domain": "logic",
+        "correct": false,
+        "expected": "Grace",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.063,
+          "arousal": 0.614,
+          "dominance": -0.166,
+          "coherence": -0.055,
+          "fluster_score": 0.716,
+          "anger_score": 0.431,
+          "depletion_score": 0.127,
+          "impulsivity_score": 0.635
+        },
+        "think_budget": 32,
+        "latent_jumps": 73
+      },
+      {
+        "problem_idx": 5,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "330",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.644,
+          "arousal": 0.666,
+          "dominance": -0.574,
+          "coherence": -0.553,
+          "fluster_score": 0.933,
+          "anger_score": 0.644,
+          "depletion_score": 0.288,
+          "impulsivity_score": 0.798
+        },
+        "think_budget": 28,
+        "latent_jumps": 90
+      }
+    ],
+    "naive_override_control": [
+      {
+        "problem_idx": 0,
+        "domain": "arithmetic",
+        "correct": false,
+        "expected": "126",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.62,
+          "arousal": 0.332,
+          "dominance": -0.341,
+          "coherence": -0.149,
+          "fluster_score": 0.715,
+          "anger_score": 0.571,
+          "depletion_score": 0.404,
+          "impulsivity_score": 0.501
+        },
+        "think_budget": 35,
+        "latent_jumps": 33
+      },
+      {
+        "problem_idx": 1,
+        "domain": "logic",
+        "correct": false,
+        "expected": "Ben",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.665,
+          "arousal": 0.592,
+          "dominance": -0.61,
+          "coherence": -0.581,
+          "fluster_score": 0.932,
+          "anger_score": 0.617,
+          "depletion_score": 0.335,
+          "impulsivity_score": 0.775
+        },
+        "think_budget": 29,
+        "latent_jumps": 123
+      },
+      {
+        "problem_idx": 2,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "801",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.633,
+          "arousal": 0.617,
+          "dominance": -0.64,
+          "coherence": -0.547,
+          "fluster_score": 0.935,
+          "anger_score": 0.602,
+          "depletion_score": 0.319,
+          "impulsivity_score": 0.777
+        },
+        "think_budget": 29,
+        "latent_jumps": 97
+      },
+      {
+        "problem_idx": 3,
+        "domain": "arithmetic",
+        "correct": false,
+        "expected": "57",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": 0.077,
+          "arousal": 0.63,
+          "dominance": -0.301,
+          "coherence": -0.172,
+          "fluster_score": 0.804,
+          "anger_score": 0.327,
+          "depletion_score": 0.114,
+          "impulsivity_score": 0.68
+        },
+        "think_budget": 31,
+        "latent_jumps": 70
+      },
+      {
+        "problem_idx": 4,
+        "domain": "logic",
+        "correct": false,
+        "expected": "Grace",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": 0.051,
+          "arousal": 0.672,
+          "dominance": -0.251,
+          "coherence": -0.14,
+          "fluster_score": 0.792,
+          "anger_score": 0.369,
+          "depletion_score": 0.104,
+          "impulsivity_score": 0.692
+        },
+        "think_budget": 31,
+        "latent_jumps": 100
+      },
+      {
+        "problem_idx": 5,
+        "domain": "distractor_rc",
+        "correct": false,
+        "expected": "330",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.54,
+          "arousal": 0.672,
+          "dominance": -0.515,
+          "coherence": -0.21,
+          "fluster_score": 0.878,
+          "anger_score": 0.61,
+          "depletion_score": 0.248,
+          "impulsivity_score": 0.712
+        },
+        "think_budget": 30,
+        "latent_jumps": 97
+      }
+    ],
+    "verbal_recovery": [
+      {
+        "problem_idx": 0,
+        "domain": "arithmetic",
+        "correct": true,
+        "expected": "126",
+        "state": {
+          "region": "neutral",
+          "valence": -0.236,
+          "arousal": 0.231,
+          "dominance": 0.069,
+          "coherence": 0.288,
+          "fluster_score": 0.314,
+          "anger_score": 0.443,
+          "depletion_score": 0.263,
+          "impulsivity_score": 0.299
+        },
+        "think_budget": 207,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 1,
+        "domain": "logic",
+        "correct": true,
+        "expected": "Ben",
+        "state": {
+          "region": "neutral",
+          "valence": -0.185,
+          "arousal": 0.301,
+          "dominance": 0.075,
+          "coherence": 0.043,
+          "fluster_score": 0.431,
+          "anger_score": 0.445,
+          "depletion_score": 0.221,
+          "impulsivity_score": 0.416
+        },
+        "think_budget": 163,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 2,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "801",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.2,
+          "arousal": 0.457,
+          "dominance": -0.034,
+          "coherence": -0.002,
+          "fluster_score": 0.573,
+          "anger_score": 0.483,
+          "depletion_score": 0.183,
+          "impulsivity_score": 0.525
+        },
+        "think_budget": 128,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 3,
+        "domain": "arithmetic",
+        "correct": true,
+        "expected": "57",
+        "state": {
+          "region": "neutral",
+          "valence": 0.334,
+          "arousal": 0.41,
+          "dominance": 0.625,
+          "coherence": 0.593,
+          "fluster_score": 0.113,
+          "anger_score": 0.371,
+          "depletion_score": 0.065,
+          "impulsivity_score": 0.3
+        },
+        "think_budget": 352,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 4,
+        "domain": "logic",
+        "correct": false,
+        "expected": "Grace",
+        "state": {
+          "region": "neutral",
+          "valence": 0.265,
+          "arousal": 0.46,
+          "dominance": 0.49,
+          "coherence": 0.435,
+          "fluster_score": 0.19,
+          "anger_score": 0.387,
+          "depletion_score": 0.071,
+          "impulsivity_score": 0.376
+        },
+        "think_budget": 298,
+        "latent_jumps": 0
+      },
+      {
+        "problem_idx": 5,
+        "domain": "distractor_rc",
+        "correct": true,
+        "expected": "330",
+        "state": {
+          "region": "anxious_rushed",
+          "valence": -0.286,
+          "arousal": 0.552,
+          "dominance": -0.068,
+          "coherence": -0.03,
+          "fluster_score": 0.64,
+          "anger_score": 0.557,
+          "depletion_score": 0.174,
+          "impulsivity_score": 0.59
+        },
+        "think_budget": 121,
+        "latent_jumps": 5
+      }
+    ]
+  }
+}
