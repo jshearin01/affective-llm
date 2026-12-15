@@ -4,6 +4,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 checkpoints/
-colab_outputs/affective_weights.pt
+colab_outputs/*.pt
 *.tar.gz
 .DS_Store
