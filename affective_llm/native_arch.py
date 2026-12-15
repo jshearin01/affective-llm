@@ -1081,7 +1081,8 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                     top_k = int(getattr(gen_cfg, "top_k", 20) or 20)
                     if 0 < top_k < scaled.shape[-1]:
                         kth = torch.topk(scaled, top_k).values[-1]
-                        scaled = scaled.masked_fill(scaled < kth, -float("inf"))
+                        if torch.isfinite(kth):
+                            scaled = scaled.masked_fill(scaled < kth, -float("inf"))
                     top_p = plans[b].top_p
                     if top_p < 0.999:
                         sorted_l, sorted_idx = torch.sort(scaled, descending=True)
