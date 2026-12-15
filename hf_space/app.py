@@ -1,14 +1,15 @@
-"""Affective Fast-Weight LLM — 3D Manipulation Arena (HF Pro ZeroGPU H200 · $0/hr Extra!).
+"""Affective Fast-Weight LLM — 3D Manipulation Arena (Streaming Text + Streaming Audio on ZeroGPU H200).
 
 Architecture:
-  - `import spaces` + `@spaces.GPU(duration=45)` directly decorating the Gradio `play_turn`
-    endpoint executes `AffectiveQwen3ForCausalLM` (108 fused bilinear fast-weight modules, 0 hooks,
-    0 external LogitsProcessors) in pure `bfloat16` on Hugging Face ZeroGPU (NVIDIA H200 70 GB).
+  - `@spaces.GPU(duration=45)` streaming generator (`yield`) on `api_play_turn`:
+      1. Yields `state` immediately after prefill (~0.5-1.5s) -> 3D face & lights react instantly!
+      2. Streams visible tokens (`text` frames) as Qwen3-4B decodes with a compact emotion-scaled
+         `<think>` budget (`14-32` tok) for snappy real-time conversation.
+      3. Splits spoken text on the very first clause/sentence boundary and synthesizes Kokoro-82M
+         WAV chunks on a parallel CPU worker thread WHILE H200 continues generating Sentence 2+,
+         yielding `audio_chunk` frames as soon as each sentence is ready!
   - Full-viewport custom Three.js 3D Arena (clothed AvatarSDK / Avaturn / Ready Player Me humans
-    inside 4 grounded 3D environments) served via Gradio 5 (`allowed_paths=["static"]`) calling
-    `/gradio_api/call/{get_meta,start_game,play_turn}` on the exact same origin.
-  - Local Kokoro-82M fp32 ONNX (4-thread CPUExecutionProvider, 0 VRAM, ~350ms, 12 voices) +
-    Cloud Neural HD fallback (6 voices), with 12D affective prosody modulation.
+    inside 4 grounded 3D environments) served via Gradio 5 (`allowed_paths=["static"]`).
 """
 
 from __future__ import annotations
@@ -24,15 +25,17 @@ except ImportError:
             return _dec
     spaces = _DummySpaces()  # type: ignore
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import os
+import re
 import threading
 import time
 import traceback
 import urllib.request
 import uuid
 from dataclasses import asdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "4")
@@ -44,7 +47,6 @@ import torch
 from affective_llm.config import AffectiveConfig, MechanismsConfig
 from affective_llm.manifold import AffectiveState
 from affective_llm.mechanisms import compute_pacing_plan
-from affective_llm.model import split_thinking_and_response
 from affective_llm.native_arch import AffectiveLimbicState, AffectiveQwen3ForCausalLM
 from affective_llm.session_store import AffectiveSessionStore, SessionRecord
 from scenarios import SCENARIOS, evaluate_game_state
@@ -57,6 +59,27 @@ DB_PATH = os.environ.get("SESSION_DB_PATH", "/tmp/affective_zerogpu_sessions.db"
 KOKORO_DIR = "/tmp/kokoro_models"
 KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"  # Clean fp32 (avoids int8 trim overflow & 0-byte audio!)
 KOKORO_VOICES_FILE = "voices-v1.0.bin"
+
+# Sentence / clause splitter for low-latency streaming audio chunks
+_SENTENCE_BREAK_RE = re.compile(r"^(.*?[.!?…](?:[\"'\u201d])?)\s+(.*)$", re.DOTALL)
+_CLAUSE_BREAK_RE = re.compile(r"^(.*?[;:\u2014,])\s+(.*)$", re.DOTALL)
+
+
+def _pop_speakable_chunk(buf: str, is_first_chunk: bool) -> Tuple[Optional[str], str]:
+    """Extract the earliest natural spoken chunk from buffer so TTS starts ASAP."""
+    s = buf.lstrip()
+    if len(s) < 12:
+        return None, buf
+    m = _SENTENCE_BREAK_RE.match(s)
+    if m and len(m.group(1).strip()) >= 8:
+        return m.group(1).strip(), m.group(2)
+    # For the VERY FIRST chunk, also split on a comma/em-dash after >= 7 words to minimize TTFA!
+    if is_first_chunk and len(s.split()) >= 7:
+        mc = _CLAUSE_BREAK_RE.match(s)
+        if mc and len(mc.group(1).strip().split()) >= 5:
+            return mc.group(1).strip(), mc.group(2)
+    return None, buf
+
 
 # ---------------------------------------------------------------------------
 # 1. Load Persistent Session Store, Kokoro-82M TTS, and CPU bfloat16 Model
@@ -146,6 +169,7 @@ def api_get_meta() -> str:
             "device_short": "ZeroGPU H200 · $0/hr",
             "tts_engine": "kokoro" if TTS.kokoro_ready else "neural_hd",
             "hook_free": True,
+            "streaming": True,
         },
     })
 
@@ -217,12 +241,21 @@ def api_start_game(scenario_id: str, voice_id: str, enable_tts: bool) -> str:
     })
 
 
-# ZeroGPU REQUIRES @spaces.GPU directly on the Gradio event callback!
+# ZeroGPU Streaming Generator: yields state -> live text -> sentence audio chunks -> final!
 @spaces.GPU(duration=45)
-def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: str, enable_tts: bool) -> str:
+def api_play_turn(
+    session_id: str,
+    scenario_id: str,
+    user_text: str,
+    voice_id: str,
+    enable_tts: bool,
+) -> Iterator[str]:
     try:
         if MODEL is None:
-            return json.dumps({"error": "Model not loaded (SKIP_MODEL_BOOT=1)."})
+            # Local preview fallback when SKIP_MODEL_BOOT=1 (verifies SSE streaming locally!)
+            yield json.dumps({"type": "text", "visible_text": "Local preview mode (SKIP_MODEL_BOOT=1)."})
+            yield json.dumps({"error": "Model not loaded (SKIP_MODEL_BOOT=1)."})
+            return
 
         t0 = time.time()
         spec = SCENARIOS.get(scenario_id) or SCENARIOS["gta_cop"]
@@ -235,8 +268,11 @@ def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: s
 
         chosen_voice = voice_id or SCENARIO_DEFAULT_VOICES.get(spec.id, VOICE_CATALOG[0]["id"])
         target_dev = "cuda" if torch.cuda.is_available() else "cpu"
+        if target_dev == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = True
         if MODEL.device.type != target_dev:
-            MODEL.to(target_dev)
+            MODEL.to(target_dev, non_blocking=True)
+        t_gpu_ready = int((time.time() - t0) * 1000)
 
         history: List[Dict[str, str]] = list(rec.history)
         history.append({"role": "user", "content": user_text.strip()})
@@ -244,26 +280,127 @@ def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: s
         st = AffectiveLimbicState.from_serializable(rec.state_payload, device=MODEL.device)
         prompt = MODEL._format_messages(history)
 
-        with torch.inference_mode():
-            texts, updated_st, plans, lora_tel, _ = MODEL.generate_batch_native(
-                prompts=[prompt],
-                affective_state=st,
-                user_messages_for_appraisal=[user_text.strip()],
-                do_sample=True,
-                max_new_tokens_cap=165,
-            )
+        aff_dict: Dict[str, Any] = (rec.last_telemetry or {}).get("state", {})
+        pacing_dict: Dict[str, Any] = {}
+        final_ev: Optional[Dict[str, Any]] = None
 
-        thinking, response = split_thinking_and_response(texts[0])
-        if not response and thinking:
-            response = thinking
+        pending_tts_buf = ""
+        chunk_idx = 0
+        ttfa_ms: Optional[int] = None
+        last_text_emit = 0.0
+        vis_so_far = ""
+        # 1-worker thread pool runs Kokoro CPU synthesis IN PARALLEL while H200 decodes Sentence 2+!
+        tts_pool = ThreadPoolExecutor(max_workers=1)
+        tts_queue: List[Tuple[int, str, Future]] = []
+
+        def _submit_tts(sentence: str) -> None:
+            nonlocal chunk_idx
+            if not enable_tts or not sentence.strip():
+                return
+            idx = chunk_idx
+            chunk_idx += 1
+            fut = tts_pool.submit(TTS.synthesize, sentence, chosen_voice, dict(aff_dict))
+            tts_queue.append((idx, sentence, fut))
+
+        try:
+            with torch.inference_mode():
+                for ev in MODEL.generate_stream_native(
+                    prompt=prompt,
+                    affective_state=st,
+                    user_message_for_appraisal=user_text.strip(),
+                    do_sample=True,
+                    max_new_tokens_cap=135,
+                    think_budget_cap=32,
+                ):
+                    kind = ev["event"]
+                    if kind == "appraisal":
+                        aff_dict = ev["state"]
+                        pacing_dict = ev["pacing"]
+                        yield json.dumps({
+                            "type": "state",
+                            "session_id": session_id,
+                            "state": aff_dict,
+                            "pacing": pacing_dict,
+                            "latent_jumps": ev["latent_jumps"],
+                            "fast_mem_norm": ev["fast_mem_norm"],
+                            "gpu_move_ms": t_gpu_ready,
+                        })
+                    elif kind == "delta":
+                        vis_so_far = ev["visible_text"]
+                        pending_tts_buf += ev["delta"]
+
+                        # Check if a natural clause/sentence is ready for parallel Kokoro synthesis!
+                        chunk_txt, pending_tts_buf = _pop_speakable_chunk(
+                            pending_tts_buf, is_first_chunk=(chunk_idx == 0)
+                        )
+                        if chunk_txt:
+                            _submit_tts(chunk_txt)
+
+                        # Emit any completed audio chunk immediately (non-blocking) while GPU keeps decoding!
+                        while tts_queue and tts_queue[0][2].done():
+                            c_i, c_s, c_fut = tts_queue.pop(0)
+                            tts_res = c_fut.result()
+                            if ttfa_ms is None:
+                                ttfa_ms = int((time.time() - t0) * 1000)
+                            yield json.dumps({
+                                "type": "audio_chunk",
+                                "chunk_idx": c_i,
+                                "sentence": c_s,
+                                "visible_text": vis_so_far,
+                                "jumps": ev["jumps"],
+                                "tts": tts_res,
+                                "ttfa_ms": ttfa_ms,
+                            })
+                            last_text_emit = time.time()
+
+                        # Throttle plain text updates to ~10 Hz so SSE stays silky smooth
+                        now = time.time()
+                        if now - last_text_emit >= 0.10:
+                            yield json.dumps({
+                                "type": "text",
+                                "visible_text": vis_so_far,
+                                "jumps": ev["jumps"],
+                            })
+                            last_text_emit = now
+                    elif kind == "done":
+                        final_ev = ev
+
+            assert final_ev is not None
+            response = final_ev["response"]
+            thinking = final_ev["thinking"]
+            aff_dict = final_ev["state"]
+            pacing_dict = final_ev["pacing"]
+            latent_jumps = final_ev["latent_jumps"]
+            fast_mem_norm = final_ev["fast_mem_norm"]
+            updated_st: AffectiveLimbicState = final_ev["updated_state"]
+            llm_ms = int((time.time() - t0) * 1000)
+
+            # Flush any remaining tail text into TTS (or whole response if <12 chars / fallback)
+            tail_txt = pending_tts_buf.strip()
+            if not tail_txt and chunk_idx == 0 and response.strip():
+                tail_txt = response.strip()
+            if tail_txt:
+                _submit_tts(tail_txt)
+
+            # Yield remaining audio chunks in strict order as soon as each finishes
+            while tts_queue:
+                c_i, c_s, c_fut = tts_queue.pop(0)
+                tts_res = c_fut.result()
+                if ttfa_ms is None:
+                    ttfa_ms = int((time.time() - t0) * 1000)
+                yield json.dumps({
+                    "type": "audio_chunk",
+                    "chunk_idx": c_i,
+                    "sentence": c_s,
+                    "visible_text": response,
+                    "jumps": latent_jumps,
+                    "tts": tts_res,
+                    "ttfa_ms": ttfa_ms,
+                })
+        finally:
+            tts_pool.shutdown(wait=False)
+
         history.append({"role": "assistant", "content": response})
-
-        aff_dict = AffectiveState(vector=updated_st.e_t[0]).to_dict()
-        pacing_dict = plans[0].to_dict()
-        latent_jumps = int(updated_st.jump_counts[0].item())
-        fast_mem_norm = round(float(updated_st.fast_mem[0].norm().item()), 4)
-        llm_ms = int((time.time() - t0) * 1000)
-
         prev_strikes = int((rec.last_telemetry or {}).get("override_strikes", 0))
         new_turn = int(rec.turn_count) + 1
 
@@ -278,7 +415,6 @@ def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: s
             override_strikes=prev_strikes,
         )
 
-        # Save to SQLite on disk so state persists cleanly across ZeroGPU subprocess forks!
         STORE.save(
             SessionRecord(
                 session_id=session_id,
@@ -298,21 +434,16 @@ def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: s
             )
         )
 
-        t_tts = time.time()
-        tts_payload = (
-            TTS.synthesize(response, voice_id=chosen_voice, state=aff_dict)
-            if enable_tts
-            else {"audio_b64": None, "engine": "muted", "speed": 1.0}
-        )
-        tts_ms = int((time.time() - t_tts) * 1000)
-
+        total_ms = int((time.time() - t0) * 1000)
         print(
-            f"[ZeroGPU Turn] scenario={spec.id} turn={new_turn} dev={target_dev} "
-            f"region={aff_dict['region']} jumps={latent_jumps} llm={llm_ms}ms tts={tts_ms}ms",
+            f"[ZeroGPU Stream] scenario={spec.id} turn={new_turn} dev={target_dev} "
+            f"region={aff_dict['region']} jumps={latent_jumps} gpu_move={t_gpu_ready}ms "
+            f"ttfa={ttfa_ms}ms llm={llm_ms}ms total={total_ms}ms chunks={chunk_idx}",
             flush=True,
         )
 
-        return json.dumps({
+        yield json.dumps({
+            "type": "final",
             "session_id": session_id,
             "response": response,
             "thinking": thinking,
@@ -322,12 +453,16 @@ def api_play_turn(session_id: str, scenario_id: str, user_text: str, voice_id: s
             "latent_jumps": latent_jumps,
             "fast_mem_norm": fast_mem_norm,
             "game": game_eval,
-            "tts": tts_payload,
-            "timings_ms": {"llm": llm_ms, "tts": tts_ms, "total": llm_ms + tts_ms},
+            "timings_ms": {
+                "gpu_move": t_gpu_ready,
+                "ttfa": ttfa_ms or total_ms,
+                "llm": llm_ms,
+                "total": total_ms,
+            },
         })
     except Exception as e:
         traceback.print_exc()
-        return json.dumps({"error": f"{type(e).__name__}: {e}"})
+        yield json.dumps({"error": f"{type(e).__name__}: {e}"})
 
 
 # ---------------------------------------------------------------------------
@@ -351,7 +486,7 @@ with gr.Blocks(title="Affective LLM — 3D Manipulation Arena", css=FULLSCREEN_C
         elem_id="arena-frame-wrap",
     )
 
-    # Hidden API wiring (ZeroGPU grants H200 directly on api_play_turn!)
+    # Hidden API wiring (ZeroGPU grants H200 directly on streaming api_play_turn!)
     with gr.Group(elem_classes=["hidden-api"]):
         in_sc = gr.Textbox()
         in_vo = gr.Textbox()

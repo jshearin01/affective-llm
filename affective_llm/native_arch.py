@@ -219,11 +219,13 @@ class BilinearFastWeightLinear(nn.Module):
         self.lora_A = nn.Parameter(torch.empty(num_bases, rank, self.in_features, device=device, dtype=adapter_dtype))
         self.lora_B = nn.Parameter(torch.zeros(num_bases, self.out_features, rank, device=device, dtype=adapter_dtype))
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+        self._a_flat_cache: Optional[torch.Tensor] = None
         self._b_flat_cache: Optional[torch.Tensor] = None
         for m in range(num_bases):
             nn.init.kaiming_uniform_(self.lora_A[m], a=math.sqrt(5))
 
     def invalidate_cache(self) -> None:
+        self._a_flat_cache = None
         self._b_flat_cache = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -235,12 +237,25 @@ class BilinearFastWeightLinear(nn.Module):
         if pos is None:
             return base_out
 
-        w = ctx.lora_weights[:, pos, :].to(device=self.lora_A.device, dtype=self.lora_A.dtype)  # [B, M]
-        g = ctx.lora_gains[:, pos].to(device=self.lora_A.device, dtype=self.lora_A.dtype)  # [B]
+        a_dev = self.lora_A.device
+        a_dt = self.lora_A.dtype
+        w = ctx.lora_weights[:, pos, :]
+        if w.device != a_dev or w.dtype != a_dt:
+            w = w.to(device=a_dev, dtype=a_dt)
+        g = ctx.lora_gains[:, pos]
+        if g.device != a_dev or g.dtype != a_dt:
+            g = g.to(device=a_dev, dtype=a_dt)
 
-        x_in = self.dropout(x).to(device=self.lora_A.device, dtype=self.lora_A.dtype)
+        x_in = self.dropout(x)
+        if x_in.device != a_dev or x_in.dtype != a_dt:
+            x_in = x_in.to(device=a_dev, dtype=a_dt)
         # Fused GEMM 1: [..., I] @ [I, M*R] -> [..., M, R]
-        a_flat = self.lora_A.reshape(self.num_bases * self.rank, self.in_features)
+        if self.training:
+            a_flat = self.lora_A.reshape(self.num_bases * self.rank, self.in_features)
+        else:
+            if self._a_flat_cache is None or self._a_flat_cache.device != a_dev or self._a_flat_cache.dtype != a_dt:
+                self._a_flat_cache = self.lora_A.reshape(self.num_bases * self.rank, self.in_features).contiguous()
+            a_flat = self._a_flat_cache
         mid = F.linear(x_in, a_flat).view(*x_in.shape[:-1], self.num_bases, self.rank)
 
         if mid.ndim == 4:
@@ -259,7 +274,9 @@ class BilinearFastWeightLinear(nn.Module):
             b_flat = self._b_flat_cache
 
         delta = F.linear(mid_w, b_flat) * scale
-        return base_out + delta.to(device=base_out.device, dtype=base_out.dtype)
+        if delta.device != base_out.device or delta.dtype != base_out.dtype:
+            delta = delta.to(device=base_out.device, dtype=base_out.dtype)
+        return base_out + delta
 
 
 class AffectiveAdaRMSNorm(nn.Module):
@@ -845,9 +862,14 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             for b in range(bsz)
         ]
         dev = self.device
+        adapter_dt = weights.dtype
+        for mods in self.bilinear_modules.values():
+            if mods:
+                adapter_dt = mods[0].lora_A.dtype
+                break
         self._ctx.plans = plans
-        self._ctx.lora_weights = weights
-        self._ctx.lora_gains = gains
+        self._ctx.lora_weights = weights.to(device=dev, dtype=adapter_dt)
+        self._ctx.lora_gains = gains.to(device=dev, dtype=adapter_dt)
         self._ctx.layer_to_pos = self.layer_to_pos
         self._ctx.attn_sharpness = torch.tensor([p.attn_sharpness for p in plans], device=dev, dtype=torch.float32)
         self._ctx.head_gain = torch.tensor([p.head_dampen_gain for p in plans], device=dev, dtype=torch.float32)
@@ -1166,6 +1188,207 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             affective_state.self_telemetry[b] = tel.to_tensor(self.device, torch.float32)
 
         return texts, affective_state, plans, lora_tel, entropies
+
+    @torch.no_grad()
+    def generate_stream_native(
+        self,
+        prompt: str,
+        affective_state: AffectiveLimbicState,
+        user_message_for_appraisal: Optional[str] = None,
+        do_sample: bool = True,
+        max_new_tokens_cap: int = 135,
+        think_budget_cap: Optional[int] = 32,
+    ):
+        """Real-time single-user streaming generator for live text + sentence-streamed audio.
+
+        Yields:
+          1. {"event": "appraisal", "state": ..., "pacing": ..., "lora_telemetry": ...}
+             immediately after prefill (so 3D avatar expression/lights react in <1s!).
+          2. {"event": "delta", "delta": ..., "visible_text": ..., "jumps": ...}
+             as each visible spoken token decodes after </think>.
+          3. {"event": "done", "response": ..., "thinking": ..., "state": ..., ...}
+             upon completion.
+        """
+        assert affective_state.batch_size == 1
+        affective_state.reset_turn_counters()
+
+        # 1. Middle-layer limbic appraisal
+        if user_message_for_appraisal is not None:
+            msg_ids, msg_mask = self._tokenize_batch([user_message_for_appraisal], max_length=512, pad_left=False)
+            self.forward(
+                input_ids=msg_ids,
+                attention_mask=msg_mask,
+                affective_state=affective_state,
+                update_limbic_state=True,
+                use_cache=False,
+            )
+
+        # 2. Prefill pass
+        input_ids, attn_mask = self._tokenize_batch([prompt], max_length=2048, pad_left=True)
+        in_think_initially = False
+        tail = input_ids[:, max(0, input_ids.shape[1] - 4) :]
+        if self.think_start_id is not None and bool((tail[0] == self.think_start_id).any().item()):
+            affective_state.phase_counters[0, 0] = 1
+            in_think_initially = True
+
+        prefill_pos = attn_mask.long().cumsum(dim=-1) - 1
+        prefill_pos.masked_fill_(attn_mask == 0, 0)
+        prefill_out = self.forward(
+            input_ids=input_ids,
+            attention_mask=attn_mask,
+            position_ids=prefill_pos,
+            past_key_values=None,
+            affective_state=affective_state,
+            update_limbic_state=False,
+            use_cache=True,
+        )
+        past_kv = prefill_out.past_key_values
+        plan = prefill_out.pacing_plans[0]
+        lora_tel = prefill_out.lora_telemetry[0]
+
+        aff_dict = AffectiveState(vector=affective_state.e_t[0]).to_dict()
+        plan_dict = plan.to_dict()
+
+        # Immediately yield emotional appraisal so 3D avatar expression & lighting react right away!
+        yield {
+            "event": "appraisal",
+            "state": aff_dict,
+            "pacing": plan_dict,
+            "lora_telemetry": lora_tel,
+            "latent_jumps": int(affective_state.jump_counts[0].item()),
+            "fast_mem_norm": round(float(affective_state.fast_mem[0].norm().item()), 4),
+        }
+
+        max_steps = min(plan.max_new_tokens, max_new_tokens_cap)
+        eff_think = plan.think_budget_tokens
+        if think_budget_cap is not None:
+            # Preserve emotional modulation (flustered gets less than calm/focused) inside real-time cap
+            scale = max(0.35, min(1.0, plan.think_budget_tokens / 420.0))
+            eff_think = max(14, min(eff_think, int(round(think_budget_cap * scale))))
+        think_budget_override = torch.tensor([eff_think], device=self.device, dtype=torch.long)
+
+        generated: List[int] = []
+        visible_toks: List[int] = []
+        entropies: List[float] = []
+        seen_think_end = not in_think_initially
+        prev_vis_str = ""
+
+        next_logits = prefill_out.logits[:, -1, :]
+        last_toks = input_ids[:, -1]
+        recent_window = torch.empty((1, 0), device=self.device, dtype=torch.long)
+
+        self._ctx.state = affective_state
+        self._populate_routing_from_state(affective_state)
+        self._ctx.think_budget = think_budget_override
+        gen_cfg = getattr(self.base_model, "generation_config", None)
+        top_k = int(getattr(gen_cfg, "top_k", 20) or 20)
+
+        for step in range(max_steps):
+            self._ctx.active = True
+            self._ctx.state = affective_state
+            self._ctx.think_budget = think_budget_override
+            mod_logits = self.phase_lm_head.modulate_next_token_logits(
+                next_logits,
+                last_token_ids=last_toks,
+                ctx=self._ctx,
+                recent_token_ids=recent_window if recent_window.shape[1] > 0 else None,
+            )
+            self._ctx.active = False
+
+            l_b = mod_logits[0].float()
+            k_ent = min(64, l_b.shape[-1])
+            top_ent = torch.topk(l_b, k_ent).values
+            p_ent = torch.softmax(top_ent, dim=-1)
+            ent = -(p_ent * p_ent.clamp(min=1e-9).log()).sum().item()
+            if not math.isnan(ent) and not math.isinf(ent):
+                entropies.append(ent)
+
+            if do_sample:
+                temp = max(0.05, plan.temperature)
+                scaled = l_b / temp
+                k_use = min(top_k, scaled.shape[-1]) if top_k > 0 else min(64, scaled.shape[-1])
+                top_vals, top_idx = torch.topk(scaled, k_use)
+                if not torch.isfinite(top_vals[0]):
+                    pick = int(top_idx[0].item())
+                else:
+                    top_p = plan.top_p
+                    probs_k = torch.softmax(top_vals, dim=-1)
+                    if top_p < 0.999 and k_use > 1:
+                        cum_p = torch.cumsum(probs_k, dim=-1)
+                        remove = cum_p > top_p
+                        remove[1:] = remove[:-1].clone()
+                        remove[0] = False
+                        top_vals = top_vals.masked_fill(remove, -float("inf"))
+                        probs_k = torch.softmax(top_vals, dim=-1)
+                    pick = int(top_idx[torch.multinomial(probs_k, 1).item()].item())
+            else:
+                pick = int(torch.argmax(l_b).item())
+
+            if pick == self.eos_token_id:
+                break
+            generated.append(pick)
+
+            if not seen_think_end:
+                if self.think_end_id is not None and pick == self.think_end_id:
+                    seen_think_end = True
+            else:
+                visible_toks.append(pick)
+                vis_str = self.tokenizer.decode(visible_toks, skip_special_tokens=True).lstrip()
+                if len(vis_str) > len(prev_vis_str):
+                    delta = vis_str[len(prev_vis_str) :]
+                    prev_vis_str = vis_str
+                    yield {
+                        "event": "delta",
+                        "delta": delta,
+                        "visible_text": vis_str,
+                        "jumps": int(affective_state.jump_counts[0].item()),
+                    }
+
+            if (step + 1) >= max_steps:
+                break
+
+            next_ids = torch.tensor([pick], device=self.device, dtype=torch.long)
+            recent_window = torch.cat([recent_window, next_ids.unsqueeze(1)], dim=1)[:, -64:]
+            attn_mask = torch.cat([attn_mask, torch.ones((1, 1), device=self.device, dtype=attn_mask.dtype)], dim=1)
+            step_pos = (attn_mask.long().sum(dim=-1, keepdim=True) - 1).clamp(min=0)
+            step_out = self.forward(
+                input_ids=next_ids.unsqueeze(1),
+                attention_mask=attn_mask,
+                position_ids=step_pos,
+                past_key_values=past_kv,
+                affective_state=affective_state,
+                update_limbic_state=False,
+                use_cache=True,
+                skip_routing_refresh=True,
+            )
+            past_kv = step_out.past_key_values
+            next_logits = step_out.logits[:, -1, :]
+            last_toks = next_ids
+
+        raw_text = self.tokenizer.decode(generated, skip_special_tokens=False).replace(self.tokenizer.eos_token or "", "").strip()
+        thinking, response = split_thinking_and_response(raw_text)
+        if not response and thinking:
+            response = thinking
+
+        tel = SelfTelemetry.from_generation(
+            text=raw_text,
+            token_entropies=entropies,
+            budget_truncated=bool(affective_state.think_truncated[0].item()),
+        )
+        affective_state.self_telemetry[0] = tel.to_tensor(self.device, torch.float32)
+
+        yield {
+            "event": "done",
+            "raw_text": raw_text,
+            "thinking": thinking,
+            "response": response,
+            "state": AffectiveState(vector=affective_state.e_t[0]).to_dict(),
+            "pacing": plan_dict,
+            "lora_telemetry": lora_tel,
+            "latent_jumps": int(affective_state.jump_counts[0].item()),
+            "fast_mem_norm": round(float(affective_state.fast_mem[0].norm().item()), 4),
+            "updated_state": affective_state,
+        }
 
     def reset_session(self) -> None:
         self._standalone_state = AffectiveLimbicState.init_neutral(

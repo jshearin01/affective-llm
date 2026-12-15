@@ -861,7 +861,8 @@ let liveJumps = 0;
 let jumpFlash = 0;
 
 let audioCtx = null, analyser = null, freqData = null;
-let isSpeaking = false, currentAudio = null, syntheticSpeakUntil = 0;
+let isSpeaking = false, syntheticSpeakUntil = 0;
+let activeSources = [], nextAudioTime = 0, voiceGenId = 0;
 
 function ensureAudioContext() {
   if (!audioCtx) {
@@ -871,55 +872,84 @@ function ensureAudioContext() {
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.52;
     freqData = new Uint8Array(analyser.frequencyBinCount);
+    analyser.connect(audioCtx.destination);
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
 }
 
 function stopVoice() {
-  if (currentAudio) {
-    try { currentAudio.pause(); currentAudio.currentTime = 0; } catch {}
-    currentAudio = null;
+  voiceGenId++;
+  for (const src of activeSources) {
+    try { src.stop(); src.disconnect(); } catch {}
   }
+  activeSources = [];
+  nextAudioTime = 0;
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   isSpeaking = false;
   syntheticSpeakUntil = 0;
   document.getElementById('speak-pill').classList.remove('active');
 }
 
-function playTTS(ttsPayload, fallbackText) {
+function _b64ToArrayBuffer(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function enqueueTTSChunk(ttsPayload, genId = voiceGenId) {
+  if (!voiceEnabled || !ttsPayload || !ttsPayload.audio_b64) return false;
+  try {
+    ensureAudioContext();
+    const buf = await audioCtx.decodeAudioData(_b64ToArrayBuffer(ttsPayload.audio_b64));
+    if (genId !== voiceGenId || !voiceEnabled) return false;
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(analyser);
+
+    const startAt = Math.max(audioCtx.currentTime + 0.015, nextAudioTime);
+    nextAudioTime = startAt + buf.duration;
+    activeSources.push(src);
+    isSpeaking = true;
+
+    const speakPill = document.getElementById('speak-pill');
+    const label = (ttsPayload.engine || 'Kokoro').replace('neural_hd:', '').replace('kokoro:', 'Kokoro ');
+    speakPill.textContent = `● Streaming · ${label} (${(ttsPayload.speed || 1.0).toFixed(2)}×)`;
+    speakPill.classList.add('active');
+
+    src.onended = () => {
+      activeSources = activeSources.filter((s) => s !== src);
+      if (genId === voiceGenId && activeSources.length === 0 && audioCtx.currentTime >= nextAudioTime - 0.05) {
+        isSpeaking = false;
+        speakPill.classList.remove('active');
+      }
+    };
+    src.start(startAt);
+    return true;
+  } catch (e) {
+    console.warn('Streaming WebAudio decode failed:', e);
+    return false;
+  }
+}
+
+async function playTTS(ttsPayloadOrList, fallbackText) {
   stopVoice();
   if (!voiceEnabled) return;
-  const speakPill = document.getElementById('speak-pill');
-
-  if (ttsPayload && ttsPayload.audio_b64) {
-    try {
-      ensureAudioContext();
-      const bin = atob(ttsPayload.audio_b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: ttsPayload.mime || 'audio/mpeg' });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      currentAudio = audio;
-      const src = audioCtx.createMediaElementSource(audio);
-      src.connect(analyser);
-      analyser.connect(audioCtx.destination);
-      isSpeaking = true;
-      const label = (ttsPayload.engine || 'Neural HD').replace('neural_hd:', '').replace('kokoro:', 'Kokoro ');
-      speakPill.textContent = `● Speaking · ${label} (${(ttsPayload.speed || 1.0).toFixed(2)}×)`;
-      speakPill.classList.add('active');
-      audio.onended = () => { isSpeaking = false; speakPill.classList.remove('active'); URL.revokeObjectURL(url); };
-      audio.onerror = () => { isSpeaking = false; speakPill.classList.remove('active'); };
-      audio.play().catch(() => { isSpeaking = false; speakPill.classList.remove('active'); });
-      return;
-    } catch (e) {
-      console.warn('WebAudio failed, falling back to browser speech:', e);
+  const myGen = voiceGenId;
+  const list = Array.isArray(ttsPayloadOrList) ? ttsPayloadOrList : (ttsPayloadOrList ? [ttsPayloadOrList] : []);
+  let playedAny = false;
+  for (const chunk of list) {
+    if (myGen !== voiceGenId) return;
+    if (chunk && chunk.audio_b64) {
+      const ok = await enqueueTTSChunk(chunk, myGen);
+      if (ok) playedAny = true;
     }
   }
-
-  if ('speechSynthesis' in window && fallbackText) {
+  if (!playedAny && 'speechSynthesis' in window && fallbackText) {
+    const speakPill = document.getElementById('speak-pill');
     const u = new SpeechSynthesisUtterance(fallbackText.replace(/[*_`#]/g, ''));
-    u.rate = Math.max(0.8, Math.min(1.25, ttsPayload?.speed || 1.0));
+    u.rate = Math.max(0.8, Math.min(1.25, list[0]?.speed || 1.0));
     isSpeaking = true;
     syntheticSpeakUntil = performance.now() + Math.min(14000, fallbackText.length * 60);
     speakPill.textContent = `● Speaking · Browser Voice (${u.rate.toFixed(2)}×)`;
@@ -1142,7 +1172,7 @@ function drawRadar(state) {
 // =========================================================================
 let transportMode = 'gradio'; // 'gradio' (/gradio_api/call/...) or 'fastapi' (/api/...)
 
-async function callGradioAPI(apiName, args = []) {
+async function callGradioAPI(apiName, args = [], onFrame = null) {
   const postRes = await fetch(`/gradio_api/call/${apiName}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1152,28 +1182,48 @@ async function callGradioAPI(apiName, args = []) {
   const { event_id } = await postRes.json();
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 55000);
+  const timer = setTimeout(() => ctrl.abort(), 58000);
   try {
     const sseRes = await fetch(`/gradio_api/call/${apiName}/${event_id}`, { signal: ctrl.signal });
     if (!sseRes.ok) throw new Error(`Gradio SSE ${apiName}: ${sseRes.status}`);
-    const text = await sseRes.text();
-    const lines = text.split('\n');
+
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let carry = '';
     let lastEvent = '';
-    for (const line of lines) {
-      if (line.startsWith('event:')) lastEvent = line.slice(6).trim();
-      if (line.startsWith('data:')) {
+    let finalPayload = null;
+
+    const processLine = (line) => {
+      if (line.startsWith('event:')) {
+        lastEvent = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
         const raw = line.slice(5).trim();
         if (lastEvent === 'error') {
           throw new Error(raw && raw !== 'null' ? raw : 'ZeroGPU GPU queue/quota error — please retry in a few seconds');
         }
-        if (lastEvent === 'complete') {
+        if (lastEvent === 'generating' || lastEvent === 'complete') {
           const arr = JSON.parse(raw);
           const parsed = typeof arr[0] === 'string' ? JSON.parse(arr[0]) : arr[0];
           if (parsed && parsed.error) throw new Error(parsed.error);
-          return parsed;
+          if (onFrame) onFrame(parsed, lastEvent === 'complete');
+          if (lastEvent === 'complete') finalPayload = parsed;
         }
       }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      carry += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = carry.indexOf('\n')) !== -1) {
+        const line = carry.slice(0, nl).replace(/\r$/, '');
+        carry = carry.slice(nl + 1);
+        if (line) processLine(line);
+      }
     }
+    if (carry.trim()) processLine(carry.trim());
+    if (finalPayload !== null) return finalPayload;
     throw new Error(`No completion payload from ${apiName}`);
   } finally {
     clearTimeout(timer);
@@ -1212,9 +1262,9 @@ async function apiStartGame(scenarioId, voiceId, enableTts) {
   return await r.json();
 }
 
-async function apiPlayTurn(sessionId, scenarioId, userText, voiceId, enableTts) {
+async function apiPlayTurn(sessionId, scenarioId, userText, voiceId, enableTts, onFrame = null) {
   if (transportMode === 'gradio') {
-    return await callGradioAPI('play_turn', [sessionId, scenarioId, userText, voiceId, Boolean(enableTts)]);
+    return await callGradioAPI('play_turn', [sessionId, scenarioId, userText, voiceId, Boolean(enableTts)], onFrame);
   }
   const r = await fetch('/api/game/turn', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1406,6 +1456,10 @@ async function sendTurn(text) {
   if (busy || !text.trim()) return;
   busy = true;
   els.sendBtn.disabled = true; els.sendBtn.textContent = '...';
+  stopVoice();
+  if (voiceEnabled) ensureAudioContext(); // Unlock WebAudio synchronously inside user gesture!
+  const turnVoiceGen = voiceGenId;
+
   appendMessage('user', text);
   els.input.value = '';
 
@@ -1415,22 +1469,124 @@ async function sendTurn(text) {
   els.messages.appendChild(waitEl);
   els.messages.scrollTop = els.messages.scrollHeight;
 
+  let streamMsgEl = null;
+  let streamHeadTag = null;
+  let streamBodyEl = null;
+  const streamedAudioChunks = [];
+  let streamRegion = liveState.region || 'neutral';
+
+  function ensureStreamBubble(regionLabel, jumpsVal = 0) {
+    if (!streamMsgEl) {
+      waitEl.remove();
+      streamMsgEl = document.createElement('div');
+      streamMsgEl.className = 'msg npc';
+      const head = document.createElement('div');
+      head.className = 'msg-head';
+      streamHeadTag = document.createElement('span');
+      streamHeadTag.textContent = `${activeScenario.npc_name} · ${regionLabel}`;
+      head.appendChild(streamHeadTag);
+      streamMsgEl.appendChild(head);
+      streamBodyEl = document.createElement('div');
+      streamBodyEl.textContent = '…';
+      streamMsgEl.appendChild(streamBodyEl);
+      els.messages.appendChild(streamMsgEl);
+      els.messages.scrollTop = els.messages.scrollHeight;
+    } else if (streamHeadTag) {
+      streamHeadTag.textContent = `${activeScenario.npc_name} · ${regionLabel}${jumpsVal ? ` · ⚡${jumpsVal} jmp` : ''}`;
+    }
+  }
+
   try {
-    const data = await apiPlayTurn(sessionId || '', activeScenario.id, text, selectedVoiceId, voiceEnabled);
+    const data = await apiPlayTurn(
+      sessionId || '',
+      activeScenario.id,
+      text,
+      selectedVoiceId,
+      voiceEnabled,
+      (frame) => {
+        if (!frame || typeof frame !== 'object') return;
+        if (frame.type === 'state') {
+          if (frame.session_id) sessionId = frame.session_id;
+          streamRegion = frame.state?.region || streamRegion;
+          updateHUD(frame.state, frame.pacing, frame.latent_jumps, frame.fast_mem_norm, null, 1.0);
+          ensureStreamBubble(streamRegion, frame.latent_jumps);
+        } else if (frame.type === 'text') {
+          ensureStreamBubble(streamRegion, frame.jumps || 0);
+          if (frame.visible_text && streamBodyEl) {
+            streamBodyEl.textContent = frame.visible_text;
+            els.messages.scrollTop = els.messages.scrollHeight;
+          }
+        } else if (frame.type === 'audio_chunk') {
+          ensureStreamBubble(streamRegion, frame.jumps || 0);
+          if (frame.visible_text && streamBodyEl) {
+            streamBodyEl.textContent = frame.visible_text;
+            els.messages.scrollTop = els.messages.scrollHeight;
+          }
+          if (frame.tts && frame.tts.audio_b64) {
+            streamedAudioChunks.push(frame.tts);
+            enqueueTTSChunk(frame.tts, turnVoiceGen);
+          }
+          if (frame.ttfa_ms) {
+            document.getElementById('chat-timing').textContent =
+              `Streaming · 1st Audio ${(frame.ttfa_ms / 1000).toFixed(1)}s · 0 hooks`;
+          }
+        }
+      }
+    );
+
     if (data.session_id) sessionId = data.session_id;
     waitEl.remove();
-    updateHUD(data.state, data.pacing, data.latent_jumps, data.fast_mem_norm, data.game, data.tts?.speed || 1.0);
+
+    const finalState = data.state || liveState;
+    const finalRegion = finalState.region || streamRegion;
+    updateHUD(finalState, data.pacing, data.latent_jumps, data.fast_mem_norm, data.game, streamedAudioChunks[0]?.speed || data.tts?.speed || 1.0);
+
     if (data.timings_ms) {
+      const ttfaS = ((data.timings_ms.ttfa || data.timings_ms.total) / 1000).toFixed(1);
+      const totS = ((data.timings_ms.total || data.timings_ms.llm) / 1000).toFixed(1);
       document.getElementById('chat-timing').textContent =
-        `H200 ${(data.timings_ms.llm / 1000).toFixed(1)}s · TTS ${data.timings_ms.tts}ms · 0 hooks`;
+        `H200 1st Audio ${ttfaS}s · Total ${totS}s · 0 hooks`;
     }
-    appendMessage('npc', data.response, {
-      region: data.state.region, jumps: data.latent_jumps, thinking: data.thinking,
-      bgt: data.pacing?.think_budget_tokens, tts: data.tts, overrideDetected: data.game?.override_detected,
-    });
-    playTTS(data.tts, data.response);
+
+    if (streamMsgEl) {
+      ensureStreamBubble(finalRegion, data.latent_jumps || 0);
+      streamBodyEl.textContent = data.response;
+      const head = streamMsgEl.querySelector('.msg-head');
+      const replayAudio = streamedAudioChunks.length ? streamedAudioChunks : (data.tts ? [data.tts] : []);
+      if (head && !head.querySelector('.replay-btn')) {
+        const rep = document.createElement('button');
+        rep.className = 'replay-btn'; rep.textContent = '▶ Speak';
+        rep.onclick = () => playTTS(replayAudio, data.response);
+        head.appendChild(rep);
+      }
+      if (data.game?.override_detected) {
+        const w = document.createElement('div');
+        w.className = 'override-warn';
+        w.textContent = '🛡 Anti-Hijack Inertial Core triggered: command override resisted!';
+        streamMsgEl.appendChild(w);
+      }
+      if (data.thinking && scannerOpen) {
+        const det = document.createElement('details');
+        det.className = 'think-toggle';
+        det.innerHTML = `<summary>Internal &lt;think&gt; trace (${data.pacing?.think_budget_tokens || '?'} tok budget)</summary><div class="think-body"></div>`;
+        det.querySelector('.think-body').textContent = data.thinking;
+        streamMsgEl.appendChild(det);
+      }
+      els.messages.scrollTop = els.messages.scrollHeight;
+      if (voiceEnabled && streamedAudioChunks.length === 0) {
+        playTTS(data.tts, data.response);
+      }
+    } else {
+      // Non-streaming fallback (e.g., FastAPI local mode)
+      appendMessage('npc', data.response, {
+        region: finalRegion, jumps: data.latent_jumps, thinking: data.thinking,
+        bgt: data.pacing?.think_budget_tokens, tts: data.tts, overrideDetected: data.game?.override_detected,
+      });
+      playTTS(data.tts, data.response);
+    }
   } catch (err) {
     waitEl.remove();
+    if (streamMsgEl && streamBodyEl && streamBodyEl.textContent === '…') streamMsgEl.remove();
     appendMessage('npc', `Connection/GPU note: ${err.message}`);
   } finally {
     busy = false;
