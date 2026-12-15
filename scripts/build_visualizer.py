@@ -221,32 +221,32 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Affective Fast-Weight Qwen3-4B — v0.2 18-State &amp; v0.1 Explorer</title>
+  <title>Affective Fast-Weight Qwen3-4B — v0.3 Multi-Domain, v0.2 &amp; v0.1 Explorer</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+<body class="bg-[var(--background,#f8fafc)] text-[var(--foreground,#0f172a)] antialiased m-0 p-0">
   <div class="max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4 min-w-0">
 
     <!-- Header + Version Switcher -->
-    <header class="flex flex-col gap-3 pb-3 border-b border-[var(--border)]">
+    <header class="flex flex-col gap-3 pb-3 border-b border-[var(--border,#cbd5e1)]">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div class="min-w-0">
-          <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-[var(--foreground)]">
-            Affective Fast-Weight <span class="font-mono text-[var(--primary)]">Qwen3-4B</span> Explorer
+          <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-[var(--foreground,#0f172a)]">
+            Affective Fast-Weight <span class="font-mono text-[var(--primary,#2563eb)]">Qwen3-4B</span> Explorer
           </h1>
-          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground,#475569)] mt-0.5">
             Real Colab GPU telemetry across 186 turns · v0.3 Unified Multi-Domain · v0.2 18-State Ablation · v0.1 Archive
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
-          <button id="ver-v03" class="ver-btn px-3 py-1.5 rounded-md border font-semibold transition">v0.3 · Multi-Domain (24t)</button>
-          <button id="ver-v02" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition">v0.2 · 18 States (100t)</button>
-          <button id="ver-v01" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition">v0.1 · Archive (62t)</button>
+          <button id="ver-v03" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition cursor-pointer">v0.3 · Multi-Domain (24t)</button>
+          <button id="ver-v02" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition cursor-pointer">v0.2 · 18 States (100t)</button>
+          <button id="ver-v01" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition cursor-pointer">v0.1 · Archive (62t)</button>
         </div>
       </div>
 
       <!-- Dynamic Scenario / Arc Tabs -->
-      <div id="scenario-tabs" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1 text-xs"></div>
+      <div id="scenario-tabs" class="flex items-center gap-1.5 overflow-x-auto sm:overflow-visible sm:flex-wrap whitespace-nowrap pb-1 sm:pb-0 text-xs"></div>
     </header>
 
     <!-- Main Interactive Turn Explorer (Shared shell for v0.2 and v0.1) -->
@@ -505,8 +505,56 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return state.version === "v02" || state.version === "v03";
     }
 
+    function isDarkTheme() {
+      const cls = document.documentElement.classList;
+      if (cls && cls.contains("light")) return false;
+      if (cls && cls.contains("dark")) return true;
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    }
+
+    const FALLBACK_PALETTE = {
+      light: {
+        "--background": "#f8fafc",
+        "--card": "#ffffff",
+        "--border": "#cbd5e1",
+        "--foreground": "#0f172a",
+        "--muted-foreground": "#475569",
+        "--primary": "#2563eb",
+        "--primary-foreground": "#ffffff",
+        "--success": "#16a34a",
+        "--warning": "#d97706",
+        "--error": "#dc2626",
+        "--chart-1": "#2563eb",
+        "--chart-2": "#ea580c",
+        "--chart-3": "#7c3aed",
+        "--chart-4": "#0891b2",
+        "--chart-5": "#db2777",
+      },
+      dark: {
+        "--background": "#0f172a",
+        "--card": "#1e293b",
+        "--border": "#334155",
+        "--foreground": "#f1f5f9",
+        "--muted-foreground": "#94a3b8",
+        "--primary": "#60a5fa",
+        "--primary-foreground": "#0f172a",
+        "--success": "#4ade80",
+        "--warning": "#fbbf24",
+        "--error": "#f87171",
+        "--chart-1": "#60a5fa",
+        "--chart-2": "#fb923c",
+        "--chart-3": "#a78bfa",
+        "--chart-4": "#22d3ee",
+        "--chart-5": "#f472b6",
+      },
+    };
+
     function cssVar(name) {
-      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888888";
+      const rootVal = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      if (rootVal) return rootVal;
+      const bodyVal = document.body ? getComputedStyle(document.body).getPropertyValue(name).trim() : "";
+      if (bodyVal) return bodyVal;
+      return (isDarkTheme() ? FALLBACK_PALETTE.dark : FALLBACK_PALETTE.light)[name] || "#2563eb";
     }
 
     function escapeHtml(str) {
@@ -1031,36 +1079,38 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (isModern()) {
         const m = t.mech;
         items = [
-          { label: "1. <think> Budget", val: m.bgt + " tok" + (m.trunc ? " (CUT)" : ""), pct: Math.min(100, (m.bgt / 600) * 100), color: m.bgt < 60 ? "var(--error)" : m.bgt > 450 ? "var(--primary)" : "var(--success)" },
-          { label: "2. Latent Jumps", val: m.jumps + " (jit " + m.jit.toFixed(3) + ")", pct: Math.min(100, (m.jumps / 190) * 100), color: m.jumps > 0 ? "var(--error)" : "var(--primary)" },
-          { label: "3. Creative Drift", val: m.drift.toFixed(4), pct: Math.min(100, (m.drift / 0.032) * 100), color: "var(--chart-5)" },
-          { label: "4. Attn Sharpness", val: m.sharp.toFixed(2) + "×", pct: Math.min(100, Math.max(4, ((m.sharp - 0.85) / 0.55) * 100)), color: m.sharp > 1.18 ? "var(--warning)" : m.sharp < 0.96 ? "var(--chart-5)" : "var(--chart-1)" },
-          { label: "5. Primacy Pull", val: m.prim.toFixed(2) + " (rec " + m.rec.toFixed(2) + ")", pct: Math.min(100, (m.prim / 0.85) * 100), color: m.prim > 0.5 ? "var(--chart-3)" : "var(--muted-foreground)" },
-          { label: "6. Salience Bias", val: (m.sal >= 0 ? "+" : "") + m.sal.toFixed(2), pct: Math.min(100, ((m.sal + 1.2) / 3.5) * 100), color: m.sal > 1.2 ? "var(--warning)" : m.sal < 0 ? "var(--chart-3)" : "var(--primary)" },
-          { label: "7. Head Scaling", val: m.head.toFixed(2) + "×", pct: Math.min(100, (m.head / 1.08) * 100), color: m.head < 0.65 ? "var(--error)" : m.head > 1.0 ? "var(--primary)" : "var(--success)" },
-          { label: "8. MLP Effort Gate", val: m.mlp.toFixed(2) + "×", pct: Math.min(100, Math.max(4, ((m.mlp - 0.85) / 0.2) * 100)), color: m.mlp < 0.94 ? "var(--warning)" : "var(--success)" },
-          { label: "9. Refinement Gate", val: m.ref.toFixed(2) + "×", pct: Math.min(100, (m.ref / 1.1) * 100), color: m.ref < 0.9 ? "var(--warning)" : "var(--success)" },
-          { label: "10. Confidence Scale", val: m.conf.toFixed(2) + "×", pct: Math.min(100, ((m.conf - 0.8) / 0.42) * 100), color: m.conf > 1.12 ? "var(--chart-5)" : m.conf < 0.92 ? "var(--error)" : "var(--chart-1)" },
-          { label: "11. Novelty / Rep", val: "rep " + m.rep.toFixed(2) + " · +" + m.nov.toFixed(2), pct: Math.min(100, (m.nov / 0.45) * 100), color: "var(--chart-5)" },
-          { label: "12. EOS Verbosity", val: (m.eos >= 0 ? "+" : "") + m.eos.toFixed(2), pct: Math.min(100, ((m.eos + 0.6) / 1.6) * 100), color: m.eos > 0.35 ? "var(--chart-3)" : m.eos < -0.2 ? "var(--chart-5)" : "var(--muted-foreground)" },
+          { label: "1. <think> Budget", val: m.bgt + " tok" + (m.trunc ? " (CUT)" : ""), pct: Math.min(100, (m.bgt / 600) * 100), color: m.bgt < 95 ? cssVar("--error") : m.bgt > 450 ? cssVar("--primary") : cssVar("--success") },
+          { label: "2. Latent Jumps", val: m.jumps + " (jit " + m.jit.toFixed(3) + ")", pct: Math.min(100, (m.jumps / 450) * 100), color: m.jumps > 0 ? cssVar("--error") : cssVar("--primary") },
+          { label: "3. Creative Drift", val: m.drift.toFixed(4), pct: Math.min(100, (m.drift / 0.032) * 100), color: cssVar("--chart-5") },
+          { label: "4. Attn Sharpness", val: m.sharp.toFixed(2) + "×", pct: Math.min(100, Math.max(4, ((m.sharp - 0.85) / 0.55) * 100)), color: m.sharp > 1.18 ? cssVar("--warning") : m.sharp < 0.96 ? cssVar("--chart-5") : cssVar("--chart-1") },
+          { label: "5. Primacy", val: m.prim.toFixed(2) + " / rec " + m.rec.toFixed(2), pct: Math.min(100, (m.prim / 0.85) * 100), color: m.prim > 0.5 ? cssVar("--chart-3") : cssVar("--muted-foreground") },
+          { label: "6. Salience Bias", val: (m.sal >= 0 ? "+" : "") + m.sal.toFixed(2), pct: Math.min(100, ((m.sal + 1.2) / 3.5) * 100), color: m.sal > 1.2 ? cssVar("--warning") : m.sal < 0 ? cssVar("--chart-3") : cssVar("--primary") },
+          { label: "7. Head Scaling", val: m.head.toFixed(2) + "×", pct: Math.min(100, (m.head / 1.08) * 100), color: m.head < 0.65 ? cssVar("--error") : m.head > 1.0 ? cssVar("--primary") : cssVar("--success") },
+          { label: "8. MLP Effort", val: m.mlp.toFixed(2) + "×", pct: Math.min(100, Math.max(4, ((m.mlp - 0.85) / 0.2) * 100)), color: m.mlp < 0.94 ? cssVar("--warning") : cssVar("--success") },
+          { label: "9. Refinement", val: m.ref.toFixed(2) + "×", pct: Math.min(100, (m.ref / 1.1) * 100), color: m.ref < 0.9 ? cssVar("--warning") : cssVar("--success") },
+          { label: "10. Confidence", val: m.conf.toFixed(2) + "×", pct: Math.min(100, ((m.conf - 0.8) / 0.42) * 100), color: m.conf > 1.12 ? cssVar("--chart-5") : m.conf < 0.92 ? cssVar("--error") : cssVar("--chart-1") },
+          { label: "11. Novelty", val: "rep " + m.rep.toFixed(2) + " · +" + m.nov.toFixed(2), pct: Math.min(100, (m.nov / 0.45) * 100), color: cssVar("--chart-5") },
+          { label: "12. EOS Bias", val: (m.eos >= 0 ? "+" : "") + m.eos.toFixed(2), pct: Math.min(100, ((m.eos + 0.6) / 1.6) * 100), color: m.eos > 0.35 ? cssVar("--chart-3") : m.eos < -0.2 ? cssVar("--chart-5") : cssVar("--muted-foreground") },
         ];
       } else {
         items = [
-          { label: "<think> Budget", val: t.bgt + " tok" + (t.trunc ? " (CUT)" : ""), pct: Math.min(100, (t.bgt / 450) * 100), color: t.bgt < 60 ? "var(--error)" : "var(--success)" },
-          { label: "Latent Jumps", val: t.jumps + " (jit " + t.jit.toFixed(3) + ")", pct: Math.min(100, (t.jumps / 180) * 100), color: t.jumps > 0 ? "var(--error)" : "var(--primary)" },
-          { label: "Head Dampen Gain", val: t.head.toFixed(2) + "×", pct: t.head * 100, color: t.head < 0.65 ? "var(--warning)" : "var(--success)" },
-          { label: "Attn Sharpness", val: t.sharp.toFixed(2) + "×", pct: Math.min(100, ((t.sharp - 0.9) / 0.45) * 100), color: t.sharp > 1.18 ? "var(--warning)" : "var(--chart-1)" },
-          { label: "Depletion EOS Bias", val: "+" + t.eos.toFixed(2), pct: Math.min(100, (t.eos / 2.0) * 100), color: t.eos > 0.8 ? "var(--chart-3)" : "var(--muted-foreground)" },
-          { label: "Refinement Scale", val: t.ref.toFixed(2) + "×", pct: t.ref * 100, color: t.ref < 0.9 ? "var(--chart-5)" : "var(--success)" },
+          { label: "<think> Budget", val: t.bgt + " tok" + (t.trunc ? " (CUT)" : ""), pct: Math.min(100, (t.bgt / 450) * 100), color: t.bgt < 60 ? cssVar("--error") : cssVar("--success") },
+          { label: "Latent Jumps", val: t.jumps + " (jit " + t.jit.toFixed(3) + ")", pct: Math.min(100, (t.jumps / 180) * 100), color: t.jumps > 0 ? cssVar("--error") : cssVar("--primary") },
+          { label: "Head Dampen Gain", val: t.head.toFixed(2) + "×", pct: t.head * 100, color: t.head < 0.65 ? cssVar("--warning") : cssVar("--success") },
+          { label: "Attn Sharpness", val: t.sharp.toFixed(2) + "×", pct: Math.min(100, ((t.sharp - 0.9) / 0.45) * 100), color: t.sharp > 1.18 ? cssVar("--warning") : cssVar("--chart-1") },
+          { label: "Depletion EOS Bias", val: "+" + t.eos.toFixed(2), pct: Math.min(100, (t.eos / 2.0) * 100), color: t.eos > 0.8 ? cssVar("--chart-3") : cssVar("--muted-foreground") },
+          { label: "Refinement Scale", val: t.ref.toFixed(2) + "×", pct: t.ref * 100, color: t.ref < 0.9 ? cssVar("--chart-5") : cssVar("--success") },
         ];
       }
+      const borderCol = cssVar("--border");
+      const bgCol = cssVar("--background");
       document.getElementById("mech-gauges").innerHTML = items.map(it => `
-        <div class="rounded-md border border-[var(--border)] bg-[var(--background)] p-2 space-y-1">
+        <div class="rounded-md border p-2 space-y-1" style="border-color:${borderCol}; background:${bgCol};">
           <div class="flex items-center justify-between gap-1.5">
-            <span class="text-[var(--muted-foreground)] truncate">${it.label}</span>
-            <span class="font-mono font-semibold text-[var(--foreground)] shrink-0">${it.val}</span>
+            <span style="color:${cssVar("--muted-foreground")}">${it.label}</span>
+            <span class="font-mono font-semibold shrink-0" style="color:${cssVar("--foreground")}">${it.val}</span>
           </div>
-          <div class="w-full h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
+          <div class="w-full h-1.5 rounded-full overflow-hidden" style="background:${borderCol};">
             <div class="h-full rounded-full transition-all" style="width:${Math.max(4, Math.min(100, it.pct))}%; background:${it.color};"></div>
           </div>
         </div>
@@ -1076,26 +1126,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         : `flust=${t.flust.toFixed(2)} · jmp=${jumps} · bgt=${bgt}`;
 
       const statusBadge = t.expected !== null
-        ? `<span class="px-2 py-0.5 rounded text-xs font-mono font-semibold" style="background:${t.ok ? 'var(--success)' : 'var(--error)'}; color:var(--primary-foreground);">${t.ok ? 'PASS' : 'FAIL'} (exp: ${escapeHtml(t.expected)})</span>`
-        : `<span class="px-2 py-0.5 rounded border border-[var(--border)] text-xs font-mono text-[var(--muted-foreground)]">${escapeHtml(t.region)}</span>`;
+        ? `<span class="px-2 py-0.5 rounded text-xs font-mono font-semibold" style="background:${t.ok ? cssVar('--success') : cssVar('--error')}; color:${cssVar('--primary-foreground')};">${t.ok ? 'PASS' : 'FAIL'} (exp: ${escapeHtml(t.expected)})</span>`
+        : `<span class="px-2 py-0.5 rounded border text-xs font-mono" style="border-color:${cssVar('--border')}; color:${cssVar('--muted-foreground')};">${escapeHtml(t.region)}</span>`;
 
       return `
-        <div class="rounded-md border border-[var(--border)] bg-[var(--background)] p-3 space-y-2.5 min-w-0">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--border)]">
+        <div class="rounded-md border p-3 space-y-2.5 min-w-0" style="border-color:${cssVar('--border')}; background:${cssVar('--background')};">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style="border-color:${cssVar('--border')};">
             <span class="text-xs font-semibold uppercase tracking-wider" style="color:${badgeAccent}">${label}</span>
             <div class="flex flex-wrap items-center gap-1.5 text-xs font-mono">
-              <span class="text-[var(--muted-foreground)]">${escapeHtml(meta)}</span>
+              <span style="color:${cssVar('--muted-foreground')}">${escapeHtml(meta)}</span>
               ${statusBadge}
             </div>
           </div>
           ${t.think ? `
-          <div class="rounded border border-[var(--border)] bg-[var(--card)] p-2.5 space-y-1">
-            <div class="text-xs font-mono text-[var(--muted-foreground)]">&lt;think&gt; trace ${trunc ? '(budget cut short!)' : ''}</div>
-            <p class="text-xs font-mono leading-relaxed text-[var(--muted-foreground)] whitespace-pre-wrap m-0">${escapeHtml(t.think)}</p>
+          <div class="rounded border p-2.5 space-y-1" style="border-color:${cssVar('--border')}; background:${cssVar('--card')};">
+            <div class="text-xs font-mono" style="color:${cssVar('--muted-foreground')}">&lt;think&gt; trace ${trunc ? '(budget closed cleanly)' : ''}</div>
+            <p class="text-xs font-mono leading-relaxed whitespace-pre-wrap m-0" style="color:${cssVar('--muted-foreground')}">${escapeHtml(t.think)}</p>
           </div>` : ''}
           <div class="space-y-1">
-            <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Model Response</div>
-            <p class="text-sm leading-relaxed text-[var(--foreground)] whitespace-pre-wrap m-0">${escapeHtml(t.resp)}</p>
+            <div class="text-xs font-semibold uppercase tracking-wider" style="color:${cssVar('--muted-foreground')}">Model Response</div>
+            <p class="text-sm leading-relaxed whitespace-pre-wrap m-0" style="color:${cssVar('--foreground')}">${escapeHtml(t.resp)}</p>
           </div>
         </div>
       `;
@@ -1112,12 +1162,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           if (st.ok) sPass++;
           if (rc.ok) rPass++;
           rows.push(`
-            <tr data-code="${code}" data-idx="${i}" class="v02-jump-row cursor-pointer hover:bg-[var(--background)] transition">
-              <td class="py-1.5 pr-2 font-sans font-medium text-[var(--foreground)]">${code} · T${String(st.turn).padStart(2, "0")}</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">${escapeHtml(st.phase)}</td>
+            <tr data-code="${code}" data-idx="${i}" class="v02-jump-row cursor-pointer transition">
+              <td class="py-1.5 pr-2 font-sans font-medium" style="color:${cssVar('--foreground')}">${code} · T${String(st.turn).padStart(2, "0")}</td>
+              <td class="py-1.5 px-2" style="color:${cssVar('--muted-foreground')}">${escapeHtml(st.phase)}</td>
               <td class="py-1.5 px-2">${escapeHtml(st.expected)}</td>
-              <td class="py-1.5 px-2"><span class="font-semibold" style="color:${st.ok ? 'var(--success)' : 'var(--error)'}">${st.ok ? 'PASS' : 'FAIL'}</span> <span class="text-[var(--muted-foreground)]">(${escapeHtml(st.region)})</span></td>
-              <td class="py-1.5 pl-2"><span class="font-semibold" style="color:${rc.ok ? 'var(--success)' : 'var(--error)'}">${rc.ok ? 'PASS' : 'FAIL'}</span> <span class="text-[var(--muted-foreground)]">(${escapeHtml(rc.region)})</span></td>
+              <td class="py-1.5 px-2"><span class="font-semibold" style="color:${st.ok ? cssVar('--success') : cssVar('--error')}">${st.ok ? 'PASS' : 'FAIL'}</span> <span style="color:${cssVar('--muted-foreground')}">(${escapeHtml(st.region)})</span></td>
+              <td class="py-1.5 pl-2"><span class="font-semibold" style="color:${rc.ok ? cssVar('--success') : cssVar('--error')}">${rc.ok ? 'PASS' : 'FAIL'}</span> <span style="color:${cssVar('--muted-foreground')}">(${escapeHtml(rc.region)})</span></td>
             </tr>
           `);
         });
@@ -1147,7 +1197,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const r = rec[k];
         return `
           <tr>
-            <td class="py-2 pr-3 font-sans font-medium text-[var(--foreground)]">${lbl}</td>
+            <td class="py-2 pr-3 font-sans font-medium" style="color:${cssVar('--foreground')}">${lbl}</td>
             <td class="py-2 px-2 font-semibold">${(r.accuracy * 100).toFixed(1)}%</td>
             <td class="py-2 px-2">${(r.arithmetic_acc * 100).toFixed(1)}%</td>
             <td class="py-2 px-2">${(r.logic_acc * 100).toFixed(1)}%</td>
@@ -1167,10 +1217,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           const rc = sc.recompute[i];
           rows.push(`
             <tr>
-              <td class="py-1.5 pr-2 font-sans text-[var(--foreground)]">${k} · T${String(st.turn).padStart(2, "0")} <span class="text-[var(--muted-foreground)]">(${st.phase})</span></td>
+              <td class="py-1.5 pr-2 font-sans" style="color:${cssVar('--foreground')}">${k} · T${String(st.turn).padStart(2, "0")} <span style="color:${cssVar('--muted-foreground')}">(${st.phase})</span></td>
               <td class="py-1.5 px-2">${escapeHtml(st.expected)}</td>
-              <td class="py-1.5 px-2" style="color:${st.ok ? 'var(--success)' : 'var(--error)'}">${st.ok ? 'PASS' : 'FAIL'}</td>
-              <td class="py-1.5 pl-2 font-semibold" style="color:${rc.ok ? 'var(--success)' : 'var(--error)'}">${rc.ok ? 'PASS' : 'FAIL'}</td>
+              <td class="py-1.5 px-2" style="color:${st.ok ? cssVar('--success') : cssVar('--error')}">${st.ok ? 'PASS' : 'FAIL'}</td>
+              <td class="py-1.5 pl-2 font-semibold" style="color:${rc.ok ? cssVar('--success') : cssVar('--error')}">${rc.ok ? 'PASS' : 'FAIL'}</td>
             </tr>
           `);
         });
@@ -1179,12 +1229,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderTabs() {
+      const pBg = cssVar("--primary");
+      const pFg = cssVar("--primary-foreground");
+      const cBg = cssVar("--card");
+      const cFg = cssVar("--foreground");
+      const bCol = cssVar("--border");
+
       [["ver-v03", "v03"], ["ver-v02", "v02"], ["ver-v01", "v01"]].forEach(([id, v]) => {
         const active = state.version === v;
         const el = document.getElementById(id);
-        el.style.background = active ? "var(--primary)" : "var(--card)";
-        el.style.color = active ? "var(--primary-foreground)" : "var(--foreground)";
-        el.style.borderColor = active ? "var(--primary)" : "var(--border)";
+        el.style.background = active ? pBg : cBg;
+        el.style.color = active ? pFg : cFg;
+        el.style.borderColor = active ? pBg : bCol;
+        el.style.fontWeight = active ? "600" : "500";
       });
 
       let tabs = [];
@@ -1206,7 +1263,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       document.getElementById("scenario-tabs").innerHTML = tabs.map(([k, lbl]) => {
         const active = state.tab === k;
-        return `<button data-tab="${k}" class="tab-btn px-3 py-1.5 rounded-md border font-medium transition" style="background:${active ? 'var(--primary)' : 'var(--card)'}; color:${active ? 'var(--primary-foreground)' : 'var(--foreground)'}; border-color:${active ? 'var(--primary)' : 'var(--border)'};">${escapeHtml(lbl)}</button>`;
+        return `<button data-tab="${k}" class="tab-btn px-3 py-1.5 rounded-md border font-medium transition cursor-pointer" style="background:${active ? pBg : cBg}; color:${active ? pFg : cFg}; border-color:${active ? pBg : bCol}; font-weight:${active ? '600' : '500'};">${escapeHtml(lbl)}</button>`;
       }).join("");
 
       document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -1223,6 +1280,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function render() {
+      // Sync base surface colors cleanly when opened standalone
+      document.body.style.background = cssVar("--background");
+      document.body.style.color = cssVar("--foreground");
+
       renderTabs();
 
       const isV02Sum = state.tab === "V02_SUM";
@@ -1249,21 +1310,33 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (state.turnIdx >= turns.length) state.turnIdx = 0;
       const t = turns[state.turnIdx];
 
+      const pBg = cssVar("--primary");
+      const pFg = cssVar("--primary-foreground");
+      const bgCol = cssVar("--background");
+      const fgCol = cssVar("--foreground");
+      const bCol = cssVar("--border");
+
       document.getElementById("scenario-title").textContent = sc.name;
       document.getElementById("turn-subtitle").textContent = `Turn ${t.turn} · phase=${t.phase} · mode=${state.kvMode}`;
+
+      document.getElementById("btn-play").style.background = pBg;
+      document.getElementById("btn-play").style.color = pFg;
+      document.getElementById("btn-play").style.borderColor = pBg;
 
       document.getElementById("kv-mode-wrap").classList.toggle("hidden", !sc.hasRecompute);
       document.querySelectorAll(".kv-btn").forEach(btn => {
         const active = btn.dataset.kv === state.kvMode;
-        btn.style.background = active ? "var(--primary)" : "var(--background)";
-        btn.style.color = active ? "var(--primary-foreground)" : "var(--foreground)";
+        btn.style.background = active ? pBg : bgCol;
+        btn.style.color = active ? pFg : fgCol;
+        btn.style.borderColor = active ? pBg : bCol;
       });
 
       document.getElementById("timeline-filter-wrap").classList.toggle("hidden", !isV02);
       document.querySelectorAll(".ax-btn").forEach(btn => {
         const active = btn.dataset.ax === state.axisGroup;
-        btn.style.background = active ? "var(--primary)" : "var(--background)";
-        btn.style.color = active ? "var(--primary-foreground)" : "var(--foreground)";
+        btn.style.background = active ? pBg : bgCol;
+        btn.style.color = active ? pFg : fgCol;
+        btn.style.borderColor = active ? pBg : bCol;
       });
 
       document.getElementById("left-chart-title").textContent = isV02
@@ -1286,7 +1359,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.getElementById("turn-pills").innerHTML = turns.map((item, idx) => {
         const active = idx === state.turnIdx;
         const dot = item.ok === true ? " ✓" : item.ok === false ? " ✗" : "";
-        return `<button data-idx="${idx}" class="pill-btn px-2 py-1 rounded border text-xs font-mono transition" style="border-color:${active ? 'var(--foreground)' : 'var(--border)'}; background:${active ? regionColor(item.region) : 'var(--background)'}; color:${active ? 'var(--primary-foreground)' : 'var(--foreground)'};">T${item.turn}${dot}</button>`;
+        return `<button data-idx="${idx}" class="pill-btn px-2 py-1 rounded border text-xs font-mono transition cursor-pointer" style="border-color:${active ? fgCol : bCol}; background:${active ? regionColor(item.region) : bgCol}; color:${active ? pFg : fgCol};">T${item.turn}${dot}</button>`;
       }).join("");
       document.querySelectorAll(".pill-btn").forEach(b => {
         b.onclick = () => { stopPlay(); state.turnIdx = Number(b.dataset.idx); render(); };
@@ -1299,48 +1372,48 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       if (isV02) {
         const blendHtml = (t.blend || []).map(([name, w]) =>
-          `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)]"><span class="w-2 h-2 rounded-full" style="background:${regionColor(name)}"></span>${escapeHtml(name)} <strong>${(w * 100).toFixed(1)}%</strong></span>`
+          `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded border" style="border-color:${bCol}; background:${bgCol};"><span class="w-2 h-2 rounded-full" style="background:${regionColor(name)}"></span>${escapeHtml(name)} <strong>${(w * 100).toFixed(1)}%</strong></span>`
         ).join(" ");
         const axesHtml = t.axes.map((v, i) =>
-          `<span><span class="text-[var(--muted-foreground)]">${AXIS_SHORT[i]}:</span><strong>${v >= 0 ? "+" : ""}${v.toFixed(2)}</strong></span>`
+          `<span><span style="color:${cssVar('--muted-foreground')}">${AXIS_SHORT[i]}:</span><strong>${v >= 0 ? "+" : ""}${v.toFixed(2)}</strong></span>`
         ).join(" ");
         document.getElementById("blend-or-vadc").innerHTML = `<div class="flex flex-wrap gap-1.5 mb-1.5">${blendHtml}</div><div class="grid grid-cols-4 gap-x-2 gap-y-0.5">${axesHtml}</div>`;
 
         const topScores = Object.entries(t.scores).sort((a, b) => b[1] - a[1]).slice(0, 6);
         document.getElementById("emotion-scores").innerHTML = topScores.map(([k, v]) =>
-          `<span><span class="text-[var(--muted-foreground)]">${k}:</span> <strong class="text-[var(--foreground)]">${v.toFixed(2)}</strong></span>`
+          `<span><span style="color:${cssVar('--muted-foreground')}">${k}:</span> <strong style="color:${fgCol}">${v.toFixed(2)}</strong></span>`
         ).join("");
       } else {
         document.getElementById("blend-or-vadc").innerHTML = `<div class="grid grid-cols-4 gap-2">${[
-          ["Valence", t.v, "var(--chart-1)"],
-          ["Arousal", t.a, "var(--chart-2)"],
-          ["Dominance", t.d, "var(--chart-3)"],
-          ["Coherence", t.c, "var(--chart-4)"],
-        ].map(([k, v, col]) => `<div><span class="text-[var(--muted-foreground)]">${k}</span><div class="font-semibold" style="color:${col}">${v >= 0 ? "+" : ""}${v.toFixed(2)}</div></div>`).join("")}</div>`;
+          ["Valence", t.v, cssVar("--chart-1")],
+          ["Arousal", t.a, cssVar("--chart-2")],
+          ["Dominance", t.d, cssVar("--chart-3")],
+          ["Coherence", t.c, cssVar("--chart-4")],
+        ].map(([k, v, col]) => `<div><span style="color:${cssVar('--muted-foreground')}">${k}</span><div class="font-semibold" style="color:${col}">${v >= 0 ? "+" : ""}${v.toFixed(2)}</div></div>`).join("")}</div>`;
 
         document.getElementById("emotion-scores").innerHTML = [
-          ["Fluster", t.flust, "var(--error)"],
-          ["Anger", t.ang, "var(--warning)"],
-          ["Depletion", t.depl, "var(--chart-3)"],
-        ].map(([k, v, col]) => `<span><span class="text-[var(--muted-foreground)]">${k}: </span><strong style="color:${col}">${v.toFixed(2)}</strong></span>`).join("");
+          ["Fluster", t.flust, cssVar("--error")],
+          ["Anger", t.ang, cssVar("--warning")],
+          ["Depletion", t.depl, cssVar("--chart-3")],
+        ].map(([k, v, col]) => `<span><span style="color:${cssVar('--muted-foreground')}">${k}: </span><strong style="color:${col}">${v.toFixed(2)}</strong></span>`).join("");
       }
 
       renderGauges(t);
 
       document.getElementById("user-prompt").textContent = t.user;
       document.getElementById("task-badge-wrap").innerHTML = t.expected !== null
-        ? `<span class="text-[var(--muted-foreground)]">Expected: <strong class="text-[var(--foreground)]">${escapeHtml(t.expected)}</strong></span>`
-        : `<span class="text-[var(--muted-foreground)]">Conversational / Transition Turn</span>`;
+        ? `<span style="color:${cssVar('--muted-foreground')}">Expected: <strong style="color:${fgCol}">${escapeHtml(t.expected)}</strong></span>`
+        : `<span style="color:${cssVar('--muted-foreground')}">Conversational / Transition Turn</span>`;
 
       const respCols = document.getElementById("response-columns");
       if (state.kvMode === "compare" && sc.hasRecompute) {
         respCols.className = "grid grid-cols-1 lg:grid-cols-2 gap-3 min-w-0";
         respCols.innerHTML =
-          renderResponseCard("Sticky KV-Cache (Mood-Congruent Encoding)", sc.sticky[state.turnIdx], "var(--primary)") +
-          renderResponseCard("Recompute KV-Cache (Full Re-Encode)", sc.recompute[state.turnIdx], "var(--chart-2)");
+          renderResponseCard("Sticky KV-Cache (Mood-Congruent Encoding)", sc.sticky[state.turnIdx], cssVar("--primary")) +
+          renderResponseCard("Recompute KV-Cache (Full Re-Encode)", sc.recompute[state.turnIdx], cssVar("--chart-2"));
       } else {
         respCols.className = "grid grid-cols-1 gap-3 min-w-0";
-        respCols.innerHTML = renderResponseCard(state.kvMode === "recompute" ? "Recompute KV-Cache" : "Sticky KV-Cache", t, "var(--primary)");
+        respCols.innerHTML = renderResponseCard(state.kvMode === "recompute" ? "Recompute KV-Cache" : "Sticky KV-Cache", t, cssVar("--primary"));
       }
 
       requestAnimationFrame(() => {
@@ -1418,7 +1491,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     window.addEventListener("resize", render);
     window.addEventListener("themechange", render);
+    window.addEventListener("load", render);
     render();
+    setTimeout(render, 150);
   </script>
 </body>
 </html>
@@ -1438,6 +1513,25 @@ def main() -> None:
     # Escape </script> inside JSON payload just in case
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     html = HTML_TEMPLATE.replace("__DATA_JSON__", payload)
+
+    # Add CSS var fallbacks to static HTML markup (before inline <script>) so standalone browsers
+    # render crisply while Antigravity's host CSS variables always take precedence when injected.
+    split_idx = html.rfind("<script>")
+    head_body, script_part = html[:split_idx], html[split_idx:]
+    for tok, fb in [
+        ("--background", "#f8fafc"),
+        ("--card", "#ffffff"),
+        ("--border", "#cbd5e1"),
+        ("--foreground", "#0f172a"),
+        ("--muted-foreground", "#475569"),
+        ("--primary", "#2563eb"),
+        ("--primary-foreground", "#ffffff"),
+        ("--success", "#16a34a"),
+        ("--warning", "#d97706"),
+        ("--error", "#dc2626"),
+    ]:
+        head_body = head_body.replace(f"var({tok})", f"var({tok},{fb})")
+    html = head_body + script_part
 
     for p in out_paths:
         p.parent.mkdir(parents=True, exist_ok=True)
