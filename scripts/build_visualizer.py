@@ -172,6 +172,23 @@ def load_data(outputs_dir: Path) -> Dict[str, Any]:
             "recompute": [compact_v02_turn(t) for t in src_r[key]["turns"]],
         }
 
+    # --- v0.3 Unified Multi-Domain ---
+    v03_raw = json.loads((outputs_dir / "eval_v03_multidomain.json").read_text())
+    v03_meta = [
+        ("V03_PARTY", "party_negotiation_heldout", "Party Negotiation (12t, Held-Out)"),
+        ("V03_CODE", "coding_debugging_arc", "Coding & Incident Debug (6t)"),
+        ("V03_MIXED", "math_logic_creative_arc", "Math, Logic, Creative & Advice (6t)"),
+    ]
+    v03_arcs: Dict[str, Any] = {}
+    for code, key, short_label in v03_meta:
+        src = v03_raw["arcs"][key]
+        v03_arcs[code] = {
+            "short": short_label,
+            "name": src["title"],
+            "hasRecompute": False,
+            "sticky": [compact_v02_turn(t) for t in src["turns"]],
+        }
+
     return {
         "v01": {
             "recovery": {
@@ -191,6 +208,10 @@ def load_data(outputs_dir: Path) -> Dict[str, Any]:
         "v02": {
             "axes": ["Valence", "Arousal", "Dominance", "Coherence", "Social Trust", "Novelty", "Temporal Dir", "Self-Efficacy"],
             "arcs": v02_arcs,
+        },
+        "v03": {
+            "axes": ["Valence", "Arousal", "Dominance", "Coherence", "Social Trust", "Novelty", "Temporal Dir", "Self-Efficacy"],
+            "arcs": v03_arcs,
         },
     }
 
@@ -214,11 +235,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             Affective Fast-Weight <span class="font-mono text-[var(--primary)]">Qwen3-4B</span> Explorer
           </h1>
           <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] mt-0.5">
-            Real Colab GPU telemetry across 162 turns · v0.2 (18 States · 8 Axes · 12-Basis LoRA · 12 Mechanisms) &amp; v0.1 Archive
+            Real Colab GPU telemetry across 186 turns · v0.3 Unified Multi-Domain · v0.2 18-State Ablation · v0.1 Archive
           </p>
         </div>
-        <div class="flex items-center gap-1.5 text-xs shrink-0">
-          <button id="ver-v02" class="ver-btn px-3 py-1.5 rounded-md border font-semibold transition">v0.2 · 18 States (100t)</button>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
+          <button id="ver-v03" class="ver-btn px-3 py-1.5 rounded-md border font-semibold transition">v0.3 · Multi-Domain (24t)</button>
+          <button id="ver-v02" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition">v0.2 · 18 States (100t)</button>
           <button id="ver-v01" class="ver-btn px-3 py-1.5 rounded-md border font-medium transition">v0.1 · Archive (62t)</button>
         </div>
       </div>
@@ -471,13 +493,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const AXIS_SHORT = ["Val", "Aro", "Dom", "Coh", "Trust", "Nov", "Time", "Eff"];
 
     const state = {
-      version: "v02",
-      tab: "ARC1",
-      kvMode: "compare",
+      version: "v03",
+      tab: "V03_PARTY",
+      kvMode: "sticky",
       turnIdx: 0,
       axisGroup: "core",
       timer: null,
     };
+
+    function isModern() {
+      return state.version === "v02" || state.version === "v03";
+    }
 
     function cssVar(name) {
       return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888888";
@@ -514,7 +540,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function currentScenario() {
-      return state.version === "v02" ? DATA.v02.arcs[state.tab] : DATA.v01.scenarios[state.tab];
+      if (state.version === "v03") return DATA.v03.arcs[state.tab];
+      if (state.version === "v02") return DATA.v02.arcs[state.tab];
+      return DATA.v01.scenarios[state.tab];
     }
 
     function activeTurns() {
@@ -771,7 +799,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ctx.setLineDash([]);
 
       let series = [];
-      if (state.version === "v02") {
+      if (isModern()) {
         const all8 = [
           { label: "Valence", idx: 0, color: cssVar("--chart-1") },
           { label: "Arousal", idx: 1, color: cssVar("--chart-2") },
@@ -1000,7 +1028,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function renderGauges(t) {
       let items = [];
-      if (state.version === "v02") {
+      if (isModern()) {
         const m = t.mech;
         items = [
           { label: "1. <think> Budget", val: m.bgt + " tok" + (m.trunc ? " (CUT)" : ""), pct: Math.min(100, (m.bgt / 600) * 100), color: m.bgt < 60 ? "var(--error)" : m.bgt > 450 ? "var(--primary)" : "var(--success)" },
@@ -1040,10 +1068,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderResponseCard(label, t, badgeAccent) {
-      const jumps = state.version === "v02" ? t.mech.jumps : t.jumps;
-      const bgt = state.version === "v02" ? t.mech.bgt : t.bgt;
-      const trunc = state.version === "v02" ? t.mech.trunc : t.trunc;
-      const meta = state.version === "v02"
+      const jumps = isModern() ? t.mech.jumps : t.jumps;
+      const bgt = isModern() ? t.mech.bgt : t.bgt;
+      const trunc = isModern() ? t.mech.trunc : t.trunc;
+      const meta = isModern()
         ? `${t.region} · bgt=${bgt} · jmp=${jumps}`
         : `flust=${t.flust.toFixed(2)} · jmp=${jumps} · bgt=${bgt}`;
 
@@ -1151,25 +1179,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderTabs() {
-      const isV02 = state.version === "v02";
-      document.getElementById("ver-v02").style.background = isV02 ? "var(--primary)" : "var(--card)";
-      document.getElementById("ver-v02").style.color = isV02 ? "var(--primary-foreground)" : "var(--foreground)";
-      document.getElementById("ver-v02").style.borderColor = isV02 ? "var(--primary)" : "var(--border)";
-      document.getElementById("ver-v01").style.background = !isV02 ? "var(--primary)" : "var(--card)";
-      document.getElementById("ver-v01").style.color = !isV02 ? "var(--primary-foreground)" : "var(--foreground)";
-      document.getElementById("ver-v01").style.borderColor = !isV02 ? "var(--primary)" : "var(--border)";
+      [["ver-v03", "v03"], ["ver-v02", "v02"], ["ver-v01", "v01"]].forEach(([id, v]) => {
+        const active = state.version === v;
+        const el = document.getElementById(id);
+        el.style.background = active ? "var(--primary)" : "var(--card)";
+        el.style.color = active ? "var(--primary-foreground)" : "var(--foreground)";
+        el.style.borderColor = active ? "var(--primary)" : "var(--border)";
+      });
 
-      const tabs = isV02
-        ? [
-            ...Object.entries(DATA.v02.arcs).map(([k, a]) => [k, a.short]),
-            ["V02_SUM", "v0.2 Ablation Summary"],
-          ]
-        : [
-            ["A", "Scenario A (14t)"],
-            ["B", "Scenario B: Anger"],
-            ["C", "Scenario C: Depl→Manic"],
-            ["V01_SUM", "v0.1 Recovery & Ablation"],
-          ];
+      let tabs = [];
+      if (state.version === "v03") {
+        tabs = Object.entries(DATA.v03.arcs).map(([k, a]) => [k, a.short]);
+      } else if (state.version === "v02") {
+        tabs = [
+          ...Object.entries(DATA.v02.arcs).map(([k, a]) => [k, a.short]),
+          ["V02_SUM", "v0.2 Ablation Summary"],
+        ];
+      } else {
+        tabs = [
+          ["A", "Scenario A (14t)"],
+          ["B", "Scenario B: Anger"],
+          ["C", "Scenario C: Depl→Manic"],
+          ["V01_SUM", "v0.1 Recovery & Ablation"],
+        ];
+      }
 
       document.getElementById("scenario-tabs").innerHTML = tabs.map(([k, lbl]) => {
         const active = state.tab === k;
@@ -1183,6 +1216,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           state.turnIdx = 0;
           if (state.version === "v02" && state.tab !== "V02_SUM") state.kvMode = "compare";
           else if (state.tab === "B" || state.tab === "C") state.kvMode = "compare";
+          else state.kvMode = "sticky";
           render();
         };
       });
@@ -1208,7 +1242,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         return;
       }
 
-      const isV02 = state.version === "v02";
+      const isV02 = isModern();
       const sc = currentScenario();
       if (!sc.hasRecompute) state.kvMode = "sticky";
       const turns = activeTurns();
@@ -1324,6 +1358,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    document.getElementById("ver-v03").onclick = () => {
+      stopPlay();
+      state.version = "v03";
+      state.tab = "V03_PARTY";
+      state.kvMode = "sticky";
+      state.turnIdx = 0;
+      render();
+    };
     document.getElementById("ver-v02").onclick = () => {
       stopPlay();
       state.version = "v02";

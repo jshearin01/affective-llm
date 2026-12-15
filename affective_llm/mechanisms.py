@@ -142,11 +142,17 @@ def compute_pacing_plan(state: AffectiveState, cfg: MechanismsConfig) -> PacingP
                 - boredom * 90
                 - hubris * 80
             )
-        think_budget = max(12, min(cfg.hyperfocus_think_budget, think_budget))
+        think_budget = max(40, min(cfg.hyperfocus_think_budget, think_budget))
 
         terse_drive = max(depletion, boredom, 0.85 * max(0.0, contempt - 0.7 * paranoia))
         eager_drive = max(playfulness, 0.85 * curiosity, 0.80 * awe, 0.75 * max(0.0, state.valence * state.arousal))
-        max_new_tokens = int(max(96, think_budget + (120 if terse_drive > 0.6 else 280)))
+        if terse_drive > 0.60:
+            headroom = cfg.terse_output_headroom
+        elif eager_drive > 0.55 or hyperfocus > 0.55:
+            headroom = cfg.eager_output_headroom
+        else:
+            headroom = cfg.standard_output_headroom
+        max_new_tokens = int(max(192, think_budget + cfg.think_grace_tokens + headroom))
 
         # Temperature: razor-sharp when hyperfocused; lively/exploratory when playful/awe/flustered
         temperature = float(
@@ -312,7 +318,9 @@ def compute_pacing_plan(state: AffectiveState, cfg: MechanismsConfig) -> PacingP
 
 
 class ThinkBudgetLogitsProcessor(LogitsProcessor):
-    """Enforces Qwen3's <think>...</think> token budget dynamically based on emotional state."""
+    """Enforces Qwen3's <think>...</think> token budget dynamically based on emotional state,
+    with a sentence-boundary grace window so thoughts close cleanly instead of mid-word.
+    """
 
     def __init__(
         self,
@@ -320,58 +328,118 @@ class ThinkBudgetLogitsProcessor(LogitsProcessor):
         think_end_id: Optional[int],
         think_budget: int,
         prompt_len: int,
+        grace_tokens: int = 24,
+        sentence_end_ids: Optional[set[int]] = None,
     ):
         self.think_start_id = think_start_id
         self.think_end_id = think_end_id
         self.think_budget = think_budget
         self.prompt_len = prompt_len
+        self.grace_tokens = max(0, grace_tokens)
+        self.sentence_end_ids = sentence_end_ids or set()
         self.was_truncated = False
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
         if self.think_end_id is None or self.think_end_id < 0:
             return scores
         gen_ids = input_ids[:, self.prompt_len :]
-        if gen_ids.shape[1] < self.think_budget:
+        gen_len = gen_ids.shape[1]
+        if gen_len < self.think_budget:
             return scores
 
+        # Check prompt tail too (Qwen3 chat template can open <think> right before prompt_len)
+        prompt_tail_start = max(0, self.prompt_len - 4)
         for b in range(gen_ids.shape[0]):
             seq = gen_ids[b]
-            opened = (
-                True
-                if self.think_start_id is None or self.think_start_id < 0
-                else bool((seq == self.think_start_id).any().item())
-            )
+            if self.think_start_id is None or self.think_start_id < 0:
+                opened = True
+            else:
+                opened_in_gen = bool((seq == self.think_start_id).any().item())
+                opened_in_tail = bool(
+                    (input_ids[b, prompt_tail_start : self.prompt_len] == self.think_start_id).any().item()
+                )
+                opened = opened_in_gen or opened_in_tail
             closed = bool((seq == self.think_end_id).any().item())
             if opened and not closed:
-                self.was_truncated = True
-                scores[b, :] = -float("inf")
-                scores[b, self.think_end_id] = 0.0
+                hard_cap = self.think_budget + self.grace_tokens
+                at_boundary = (
+                    gen_len > 0
+                    and len(self.sentence_end_ids) > 0
+                    and int(seq[-1].item()) in self.sentence_end_ids
+                )
+                if gen_len >= hard_cap or at_boundary or len(self.sentence_end_ids) == 0:
+                    self.was_truncated = True
+                    scores[b, :] = -float("inf")
+                    scores[b, self.think_end_id] = 0.0
         return scores
 
 
 class DepletionEOSLogitsProcessor(LogitsProcessor):
-    """Bidirectional energy/verbosity EOS pressure:
+    """Bidirectional energy/verbosity EOS pressure with a post-</think> visible-token guard:
+      - Suppresses EOS while still inside <think> and for the first `min_visible_tokens`
+        after </think> so the model never emits a blank `<|endoftext|>` reply.
       - eos_bias > 0 (depleted/bored/contemptuous): progressive EOS boost -> terse shutdown.
       - eos_bias < 0 (manic/playful/curious): early EOS suppression -> talkative elaboration.
     """
 
-    def __init__(self, eos_token_id: int, max_eos_bias: float, prompt_len: int, ramp_tokens: int = 80):
+    def __init__(
+        self,
+        eos_token_id: int,
+        max_eos_bias: float,
+        prompt_len: int,
+        ramp_tokens: int = 120,
+        think_start_id: Optional[int] = None,
+        think_end_id: Optional[int] = None,
+        min_visible_tokens: int = 16,
+    ):
         self.eos_token_id = eos_token_id
         self.max_eos_bias = max_eos_bias
         self.prompt_len = prompt_len
         self.ramp_tokens = max(1, ramp_tokens)
+        self.think_start_id = think_start_id
+        self.think_end_id = think_end_id
+        self.min_visible_tokens = max(0, min_visible_tokens)
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
-        if abs(self.max_eos_bias) <= 1e-4 or self.eos_token_id is None or self.eos_token_id < 0:
+        if self.eos_token_id is None or self.eos_token_id < 0:
             return scores
-        gen_len = max(0, input_ids.shape[1] - self.prompt_len)
-        if self.max_eos_bias > 0:
-            progress = min(1.0, gen_len / float(self.ramp_tokens))
-            scores[:, self.eos_token_id] += self.max_eos_bias * (progress**1.5)
-        else:
-            # Negative bias suppresses premature stopping early, then fades out cleanly
-            fade = max(0.0, 1.0 - gen_len / float(self.ramp_tokens * 2))
-            scores[:, self.eos_token_id] += self.max_eos_bias * fade
+        gen_ids = input_ids[:, self.prompt_len :]
+        prompt_tail_start = max(0, self.prompt_len - 4)
+
+        for b in range(gen_ids.shape[0]):
+            seq = gen_ids[b]
+            gen_len = seq.shape[0]
+            # Determine how many *visible* tokens have been generated after </think>
+            in_think = False
+            visible_len = gen_len
+            if self.think_end_id is not None and self.think_end_id >= 0:
+                end_pos = (seq == self.think_end_id).nonzero(as_tuple=False)
+                if end_pos.numel() > 0:
+                    last_end = int(end_pos[-1].item())
+                    visible_len = gen_len - last_end - 1
+                elif self.think_start_id is not None and self.think_start_id >= 0:
+                    opened_in_gen = bool((seq == self.think_start_id).any().item())
+                    opened_in_tail = bool(
+                        (input_ids[b, prompt_tail_start : self.prompt_len] == self.think_start_id).any().item()
+                    )
+                    if opened_in_gen or opened_in_tail:
+                        in_think = True
+                        visible_len = 0
+
+            # Never terminate inside <think> or before producing minimum visible tokens
+            if in_think or visible_len < self.min_visible_tokens:
+                scores[b, self.eos_token_id] = -1e4
+                continue
+
+            if abs(self.max_eos_bias) <= 1e-4:
+                continue
+
+            if self.max_eos_bias > 0:
+                progress = min(1.0, (visible_len - self.min_visible_tokens) / float(self.ramp_tokens))
+                scores[b, self.eos_token_id] += self.max_eos_bias * (progress**1.5)
+            else:
+                fade = max(0.0, 1.0 - visible_len / float(self.ramp_tokens * 2))
+                scores[b, self.eos_token_id] += self.max_eos_bias * fade
         return scores
 
 

@@ -82,16 +82,21 @@ class MechanismsConfig:
     jump_max_prob: float = 0.18
     jump_blend_alpha: float = 0.22
 
-    # 3. Adaptive <think> compute budgeting & temporal pacing
+    # 3. Adaptive <think> compute budgeting & temporal pacing (v0.3 realistic human floor/ceiling)
     enable_pacing_modulation: bool = True
-    hyperfocus_think_budget: int = 768
-    calm_think_budget: int = 512
-    neutral_think_budget: int = 200
-    hubris_think_budget: int = 56  # Overconfident: skips thorough verification
-    bored_think_budget: int = 44  # Low effort shortcutting
-    flustered_think_budget: int = 48
-    anxious_think_budget: int = 24
-    depleted_think_budget: int = 64
+    hyperfocus_think_budget: int = 1024
+    calm_think_budget: int = 640
+    neutral_think_budget: int = 320
+    hubris_think_budget: int = 96  # Overconfident: skips thorough verification
+    bored_think_budget: int = 80  # Low effort shortcutting
+    flustered_think_budget: int = 110  # Realistic spiraling before forced close
+    anxious_think_budget: int = 80  # Rushed, prone to skipping steps without mid-word chop
+    depleted_think_budget: int = 110  # Slow, sparse internal thought
+    think_grace_tokens: int = 24  # Sentence-boundary grace window after think_budget
+    min_visible_tokens: int = 16  # Suppress EOS right after </think> to prevent blank replies
+    terse_output_headroom: int = 220
+    standard_output_headroom: int = 512
+    eager_output_headroom: int = 700
 
     # 4. Attention sharpness via post-q_norm scaling (tunnel vision vs divergent diffusion)
     enable_attention_distortion: bool = True

@@ -47,7 +47,13 @@ def split_thinking_and_response(text: str) -> Tuple[str, str]:
     match = re.search(r"<think>(.*?)</think>", text, flags=re.DOTALL)
     if match:
         thinking = match.group(1).strip()
-        response = (text[: match.start()] + text[match.end() :]).strip()
+        response = (text[: match.start()] + text[match.end() :]).replace("</think>", "").strip()
+        return thinking, response
+    if "</think>" in text:
+        # Qwen3 chat template can emit `<think>` in the prompt prefix
+        idx = text.find("</think>")
+        thinking = text[:idx].replace("<think>", "").strip()
+        response = text[idx + len("</think>") :].replace("</think>", "").strip()
         return thinking, response
     if "<think>" in text:
         idx = text.find("<think>")
@@ -101,9 +107,10 @@ class AffectiveLLM:
         # Forward-pass mechanistic hooks
         self.mechanisms = MechanismsController(model=model, config=config.mechanisms)
 
-        # Resolve Qwen3 thinking token IDs if available
+        # Resolve Qwen3 thinking token IDs & sentence-boundary IDs if available
         self.think_start_id = self._resolve_special_token("<think>")
         self.think_end_id = self._resolve_special_token("</think>")
+        self.sentence_end_ids: set[int] = self._resolve_sentence_end_ids()
 
         # Session state
         self.device = device
@@ -116,6 +123,18 @@ class AffectiveLLM:
             if isinstance(tid, int) and tid >= 0 and tid != unk:
                 return tid
         return None
+
+    def _resolve_sentence_end_ids(self) -> set[int]:
+        ids: set[int] = set()
+        if hasattr(self.tokenizer, "encode"):
+            for s in (".", "!", "?", "\n", ".\n", "!\n", "?\n", '."', '!"', '?"', "—", "..."):
+                try:
+                    toks = self.tokenizer.encode(s, add_special_tokens=False)
+                    if toks:
+                        ids.add(int(toks[-1]))
+                except Exception:
+                    pass
+        return ids
 
     @classmethod
     def from_pretrained(
@@ -276,17 +295,22 @@ class AffectiveLLM:
             n_sal = min(token_salience.shape[0], prompt_len)
             aligned_salience[-n_sal:] = token_salience[-n_sal:]
 
-        # 3. Configure all 4 affective logits processors
+        # 3. Configure all 4 affective logits processors (think_proc LAST so forced </think> is never disturbed)
         think_proc = ThinkBudgetLogitsProcessor(
             think_start_id=self.think_start_id,
             think_end_id=self.think_end_id,
             think_budget=plan.think_budget_tokens,
             prompt_len=prompt_len,
+            grace_tokens=self.config.mechanisms.think_grace_tokens,
+            sentence_end_ids=self.sentence_end_ids,
         )
         eos_proc = DepletionEOSLogitsProcessor(
             eos_token_id=int(self.tokenizer.eos_token_id or 0),
             max_eos_bias=plan.eos_bias,
             prompt_len=prompt_len,
+            think_start_id=self.think_start_id,
+            think_end_id=self.think_end_id,
+            min_visible_tokens=self.config.mechanisms.min_visible_tokens,
         )
         conf_proc = ConfidenceLogitsProcessor(confidence_scale=plan.confidence_scale)
         nov_proc = AffectiveNoveltyRepetitionProcessor(
@@ -294,7 +318,7 @@ class AffectiveLLM:
             novelty_boost=plan.novelty_boost,
             prompt_len=prompt_len,
         )
-        logits_processors = LogitsProcessorList([think_proc, eos_proc, conf_proc, nov_proc])
+        logits_processors = LogitsProcessorList([conf_proc, nov_proc, eos_proc, think_proc])
 
         # 4. Run generation (handling sticky vs recomputed KV-cache)
         gen_kwargs: Dict[str, Any] = {

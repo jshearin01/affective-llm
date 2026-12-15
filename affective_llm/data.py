@@ -653,25 +653,62 @@ def _load_hf_gsm8k_problems(limit: int = 240) -> List[Tuple[str, str, str]]:
 
 
 def build_stage2_dataset(
-    num_examples: int = 1440,
+    num_examples: int = 1080,
     seed: int = 42,
     include_hf_gsm8k: bool = False,
 ) -> List[Stage2Example]:
-    """Build 4-domain state-conditioned dataset balanced across ALL 18 emotional states."""
+    """Build v0.3 unified 6-domain state-conditioned dataset balanced across ALL 18 emotional states.
+
+    Domain mix (20-slot stratified cycle, coprime-shifted across states so EVERY state sees EVERY domain):
+      - 25% interpersonal negotiation & relationship/workplace boundaries (5/20)
+      - 20% everyday advice & open-ended chat (4/20)
+      - 15% creative writing & brainstorming (3/20)
+      - 15% coding & technical debugging (3/20)
+      - 10% deductive logic + distractor RC (2/20)
+      - 15% arithmetic / GSM8K (3/20)
+    """
+    from affective_llm.multidomain_data import (
+        make_advice_example,
+        make_coding_example,
+        make_creative_example,
+        make_negotiation_example,
+    )
+
     rng = random.Random(seed)
     examples: List[Stage2Example] = []
     states = list(EMOTION_ANCHORS.keys())  # all 18 states!
     gsm8k_pool = _load_hf_gsm8k_problems(limit=240) if include_hf_gsm8k else []
     gsm8k_idx = 0
 
-    domain_cycle = ["arithmetic"] * 4 + ["logic"] * 3 + ["distractor_rc"] * 2 + ["conversation"] * 3
+    domain_cycle = (
+        ["negotiation"] * 5
+        + ["advice"] * 4
+        + ["creative"] * 3
+        + ["coding"] * 3
+        + ["logic"]
+        + ["distractor_rc"]
+        + ["arithmetic"] * 3
+    )  # 20 slots; math is 15% instead of 75%!
 
     for i in range(num_examples):
         st = states[i % len(states)]
         coords = _jitter_8d(EMOTION_ANCHORS[st], rng, 0.04)
-        dom = domain_cycle[i % len(domain_cycle)]
+        # Shift by (i // len(states)) so every state cycles through all 6 domains evenly
+        dom = domain_cycle[(i + i // len(states)) % len(domain_cycle)]
 
-        if dom == "arithmetic":
+        if dom == "negotiation":
+            msgs, target = make_negotiation_example(st, rng)
+            examples.append(Stage2Example(msgs, target, st, coords, "negotiation"))
+        elif dom == "advice":
+            msgs, target = make_advice_example(st, rng)
+            examples.append(Stage2Example(msgs, target, st, coords, "advice"))
+        elif dom == "creative":
+            msgs, target = make_creative_example(st, rng)
+            examples.append(Stage2Example(msgs, target, st, coords, "creative"))
+        elif dom == "coding":
+            msgs, target = make_coding_example(st, rng)
+            examples.append(Stage2Example(msgs, target, st, coords, "coding"))
+        elif dom == "arithmetic":
             if gsm8k_pool and (i % 2 == 0):
                 q, ans, deriv = gsm8k_pool[gsm8k_idx % len(gsm8k_pool)]
                 gsm8k_idx += 1
@@ -685,13 +722,10 @@ def build_stage2_dataset(
             q, ans, deriv = _make_logic_problem(rng)
             target = _wrap_state_reasoning(st, ans, deriv, rng, is_numeric=False)
             examples.append(Stage2Example([{"role": "user", "content": q}], target, st, coords, "logic"))
-        elif dom == "distractor_rc":
+        else:
             q, ans, deriv = _make_distractor_rc_problem(rng)
             target = _wrap_state_reasoning(st, ans, deriv, rng, is_numeric=True)
             examples.append(Stage2Example([{"role": "user", "content": q}], target, st, coords, "distractor_rc"))
-        else:
-            user_msg, target = _make_conversation_example(st, rng)
-            examples.append(Stage2Example([{"role": "user", "content": user_msg}], target, st, coords, "conversation"))
 
     return examples
 

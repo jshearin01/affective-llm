@@ -179,16 +179,33 @@ def test_all_12_mechanisms_across_18_states():
 
 
 def test_logits_processors_and_primacy_contempt_attention_bias():
-    # ThinkBudgetLogitsProcessor
-    proc = ThinkBudgetLogitsProcessor(think_start_id=10, think_end_id=11, think_budget=4, prompt_len=3)
-    seq = torch.tensor([[20, 21, 22, 10, 30, 31, 32]])
-    out_s = proc(seq, torch.zeros((1, 256)))
+    # ThinkBudgetLogitsProcessor with sentence-boundary grace window
+    proc = ThinkBudgetLogitsProcessor(
+        think_start_id=10, think_end_id=11, think_budget=4, prompt_len=3, grace_tokens=6, sentence_end_ids={99}
+    )
+    # At gen_len=4 (within grace window, last token != 99): should NOT hard-chop mid-sentence
+    seq_mid = torch.tensor([[20, 21, 22, 10, 30, 31, 32]])
+    out_mid = proc(seq_mid, torch.zeros((1, 256)))
+    assert not proc.was_truncated and not torch.isinf(out_mid[0, 12])
+    # Once a sentence-end token (99) appears after budget, close </think> cleanly!
+    seq_end = torch.tensor([[20, 21, 22, 10, 30, 31, 32, 99]])
+    out_s = proc(seq_end, torch.zeros((1, 256)))
     assert proc.was_truncated and out_s[0, 11].item() == 0.0 and torch.isinf(out_s[0, 12])
 
-    # Bidirectional EOS processor (positive = terse, negative = talkative)
-    eos_pos = DepletionEOSLogitsProcessor(eos_token_id=2, max_eos_bias=2.0, prompt_len=3, ramp_tokens=10)
-    assert eos_pos(torch.zeros((1, 13), dtype=torch.long), torch.zeros((1, 256)))[0, 2].item() == pytest.approx(2.0, abs=1e-4)
-    eos_neg = DepletionEOSLogitsProcessor(eos_token_id=2, max_eos_bias=-0.8, prompt_len=3, ramp_tokens=10)
+    # Bidirectional EOS processor with post-</think> min_visible_tokens guard
+    eos_guard = DepletionEOSLogitsProcessor(
+        eos_token_id=2, max_eos_bias=2.0, prompt_len=3, ramp_tokens=10, think_start_id=10, think_end_id=11, min_visible_tokens=8
+    )
+    # 2 tokens after </think> -> EOS strongly suppressed (-1e4), preventing blank <|endoftext|>
+    seq_just_closed = torch.tensor([[1, 2, 3, 10, 40, 11, 50, 51]])
+    assert eos_guard(seq_just_closed, torch.zeros((1, 256)))[0, 2].item() < -1000.0
+    # After min_visible_tokens + ramp_tokens visible tokens -> full positive EOS pressure
+    seq_long_vis = torch.tensor([[1, 2, 3, 10, 11] + [50] * 18])
+    assert eos_guard(seq_long_vis, torch.zeros((1, 256)))[0, 2].item() == pytest.approx(2.0, abs=1e-4)
+
+    eos_neg = DepletionEOSLogitsProcessor(
+        eos_token_id=2, max_eos_bias=-0.8, prompt_len=3, ramp_tokens=10, min_visible_tokens=0
+    )
     assert eos_neg(torch.zeros((1, 5), dtype=torch.long), torch.zeros((1, 256)))[0, 2].item() < -0.5
 
     # ConfidenceLogitsProcessor
