@@ -31,7 +31,7 @@ from affective_llm.native_arch import AffectiveLimbicState, AffectiveQwen3ForCau
 from affective_llm.runner import NativeComboRunnerEngine
 from affective_llm.session_store import AffectiveSessionStore, SessionRecord
 from scenarios import SCENARIOS, evaluate_game_state
-from tts_engine import KokoroCPUTTS
+from tts_engine import SCENARIO_DEFAULT_VOICES, VOICE_CATALOG, HybridNeuralTTS
 
 BASE_MODEL_NAME = os.environ.get("BASE_MODEL_NAME", "Qwen/Qwen3-4B")
 WEIGHTS_REPO = os.environ.get("AFFECTIVE_WEIGHTS_REPO", "jshearin01/affective-qwen3-4b-lg-fwt")
@@ -39,7 +39,7 @@ WEIGHTS_FILE = os.environ.get("AFFECTIVE_WEIGHTS_FILE", "affective_weights_v03_f
 DB_PATH = os.environ.get("SESSION_DB_PATH", "/tmp/affective_game_sessions.db")
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
-app = FastAPI(title="Affective LLM — 3D Manipulation Arena", version="1.0.0")
+app = FastAPI(title="Affective LLM — 3D Manipulation Arena", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -60,7 +60,7 @@ class RuntimeState:
         self.model: Optional[AffectiveQwen3ForCausalLM] = None
         self.engine: Optional[NativeComboRunnerEngine] = None
         self.store: Optional[AffectiveSessionStore] = None
-        self.tts = KokoroCPUTTS()
+        self.tts = HybridNeuralTTS()
         self.lock = threading.Lock()
         self.meta_by_session: Dict[str, Dict[str, Any]] = {}
         self.opening_tts_cache: Dict[str, Dict[str, Any]] = {}
@@ -72,16 +72,17 @@ RT = RuntimeState()
 def _load_everything_background() -> None:
     t0 = time.time()
     try:
-        # 1. Load CPU Kokoro-82M TTS first (~0.5s) so opening lines can speak immediately!
-        RT.phase = "Loading Kokoro-82M CPU voice engine..."
+        # 1. Load Hybrid Neural HD + Kokoro-82M CPU TTS (~0.5s)
+        RT.phase = "Loading Neural HD + Kokoro-82M voice engines..."
         RT.progress = 15
         RT.tts.load()
 
-        # Pre-cache opening voice lines for instant 0ms scenario start
+        # Pre-cache default opening voice lines for instant scenario start
         for sid, spec in SCENARIOS.items():
             init_state = _axes_to_state_dict(spec.initial_axes)
-            RT.opening_tts_cache[sid] = RT.tts.synthesize_b64_wav(
-                spec.opening_line, voice=spec.voice, state=init_state
+            default_voice = SCENARIO_DEFAULT_VOICES.get(sid, VOICE_CATALOG[0]["id"])
+            RT.opening_tts_cache[f"{sid}:{default_voice}"] = RT.tts.synthesize(
+                spec.opening_line, voice_id=default_voice, state=init_state
             )
 
         # 2. Download compact 164 MB fp16 LG-FWT weights from HF Hub
@@ -171,10 +172,15 @@ def api_status() -> Dict[str, Any]:
         "device": RT.device_label,
         "is_cuda": RT.is_cuda,
         "tts_ready": RT.tts.ready,
-        "tts_engine": "kokoro_82m_cpu" if RT.tts.ready else "browser_fallback",
+        "tts_engine": "neural_hd" if RT.tts.edge_ready else ("kokoro_82m_cpu" if RT.tts.kokoro_ready else "browser_fallback"),
         "model_repo": WEIGHTS_REPO,
         "hook_free": True,
     }
+
+
+@app.get("/api/voices")
+def api_voices() -> Dict[str, Any]:
+    return {"voices": VOICE_CATALOG, "defaults": SCENARIO_DEFAULT_VOICES}
 
 
 @app.get("/api/scenarios")
@@ -183,6 +189,7 @@ def api_scenarios() -> Dict[str, Any]:
     for spec in SCENARIOS.values():
         d = asdict(spec)
         d["initial_state"] = _axes_to_state_dict(spec.initial_axes)
+        d["default_voice"] = SCENARIO_DEFAULT_VOICES.get(spec.id, VOICE_CATALOG[0]["id"])
         items.append(d)
     return {"scenarios": items}
 
@@ -190,6 +197,7 @@ def api_scenarios() -> Dict[str, Any]:
 class StartGameRequest(BaseModel):
     scenario_id: str = "gta_cop"
     session_id: Optional[str] = None
+    voice_id: Optional[str] = None
     enable_tts: bool = True
 
 
@@ -200,8 +208,8 @@ def api_game_start(req: StartGameRequest) -> Dict[str, Any]:
     spec = SCENARIOS[req.scenario_id]
     sid = req.session_id or f"game_{req.scenario_id}_{uuid.uuid4().hex[:8]}"
     init_state_dict = _axes_to_state_dict(spec.initial_axes)
+    chosen_voice = req.voice_id or SCENARIO_DEFAULT_VOICES.get(spec.id, VOICE_CATALOG[0]["id"])
 
-    # Seed the real 12D AffectiveLimbicState in SQLite so turn 1 starts in the scenario's true emotional state!
     if RT.ready and RT.model is not None and RT.store is not None:
         st = AffectiveLimbicState.init_neutral(
             1, RT.model.config, RT.model.hidden_size, RT.model.mem_dim, RT.model.device
@@ -224,9 +232,10 @@ def api_game_start(req: StartGameRequest) -> Dict[str, Any]:
         )
 
     RT.meta_by_session[sid] = {"scenario_id": spec.id, "turn": 0, "override_strikes": 0}
+    cache_key = f"{spec.id}:{chosen_voice}"
     tts_payload = (
-        RT.opening_tts_cache.get(spec.id)
-        or (RT.tts.synthesize_b64_wav(spec.opening_line, voice=spec.voice, state=init_state_dict) if req.enable_tts else {"audio_b64": None, "engine": "muted"})
+        RT.opening_tts_cache.get(cache_key)
+        or (RT.tts.synthesize(spec.opening_line, voice_id=chosen_voice, state=init_state_dict) if req.enable_tts else {"audio_b64": None, "engine": "muted"})
     )
 
     from affective_llm.config import MechanismsConfig
@@ -240,6 +249,7 @@ def api_game_start(req: StartGameRequest) -> Dict[str, Any]:
         "session_id": sid,
         "scenario": asdict(spec),
         "opening_line": spec.opening_line,
+        "voice_id": chosen_voice,
         "state": init_state_dict,
         "pacing": init_plan,
         "latent_jumps": 0,
@@ -262,6 +272,7 @@ class TurnGameRequest(BaseModel):
     session_id: str
     scenario_id: str
     user_text: str
+    voice_id: Optional[str] = None
     enable_tts: bool = True
 
 
@@ -277,11 +288,11 @@ def api_game_turn(req: TurnGameRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
     spec = SCENARIOS[req.scenario_id]
+    chosen_voice = req.voice_id or SCENARIO_DEFAULT_VOICES.get(spec.id, VOICE_CATALOG[0]["id"])
     meta = RT.meta_by_session.setdefault(
         req.session_id, {"scenario_id": spec.id, "turn": 0, "override_strikes": 0}
     )
 
-    # Speed-optimized token budget: crisp 2-4 spoken sentences (~3-5s on T4, fast on CPU)
     max_toks = 190 if RT.is_cuda else 110
 
     t0 = time.time()
@@ -316,7 +327,7 @@ def api_game_turn(req: TurnGameRequest) -> Dict[str, Any]:
 
     t_tts = time.time()
     tts_payload = (
-        RT.tts.synthesize_b64_wav(res["response"], voice=spec.voice, state=st)
+        RT.tts.synthesize(res["response"], voice_id=chosen_voice, state=st)
         if req.enable_tts
         else {"audio_b64": None, "engine": "muted", "speed": 1.0}
     )
@@ -326,6 +337,7 @@ def api_game_turn(req: TurnGameRequest) -> Dict[str, Any]:
         "session_id": req.session_id,
         "response": res["response"],
         "thinking": res["thinking"],
+        "voice_id": chosen_voice,
         "state": st,
         "pacing": pacing,
         "latent_jumps": jumps,

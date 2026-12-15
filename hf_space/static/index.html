@@ -32,28 +32,30 @@
   /* Top Navigation */
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 16px; gap: 12px;
+    padding: 0 12px; gap: 8px; overflow: hidden;
     background: rgba(9, 13, 24, 0.96);
     border-bottom: 1px solid var(--border);
     z-index: 20;
   }
   .brand {
-    display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px;
-    letter-spacing: 0.02em; white-space: nowrap;
+    display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px;
+    letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0;
   }
   .brand-dot {
-    width: 10px; height: 10px; border-radius: 50%;
+    width: 9px; height: 9px; border-radius: 50%;
     background: linear-gradient(135deg, #38bdf8, #ec4899);
     box-shadow: 0 0 12px #38bdf8;
   }
   .scenario-tabs {
-    display: flex; gap: 6px; overflow-x: auto; padding: 2px 0;
+    display: flex; gap: 5px; overflow-x: auto; padding: 2px 0; min-width: 0; flex: 1;
+    scrollbar-width: none;
   }
+  .scenario-tabs::-webkit-scrollbar, .hints-bar::-webkit-scrollbar { display: none; }
   .tab-btn {
     border: 1px solid var(--border); background: rgba(30, 41, 59, 0.55);
-    color: var(--muted); padding: 6px 11px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-    transition: all 0.18s ease; display: flex; align-items: center; gap: 6px;
+    color: var(--muted); padding: 5px 9px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: all 0.18s ease; display: flex; align-items: center; gap: 5px; flex-shrink: 0;
   }
   .tab-btn:hover { color: var(--text); border-color: rgba(148, 163, 184, 0.4); }
   .tab-btn.active {
@@ -62,23 +64,45 @@
     box-shadow: 0 0 16px rgba(56,189,248,0.18);
   }
   .tab-badge {
-    font-size: 9px; padding: 1px 5px; border-radius: 4px;
-    background: rgba(255,255,255,0.1); letter-spacing: 0.05em;
+    font-size: 9px; padding: 1px 4px; border-radius: 4px;
+    background: rgba(255,255,255,0.1); letter-spacing: 0.04em;
   }
   .top-controls {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
   }
   .pill-btn {
     border: 1px solid var(--border); background: rgba(30, 41, 59, 0.65);
-    color: var(--text); padding: 5px 10px; border-radius: 8px;
-    font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 5px;
-    transition: all 0.15s;
+    color: var(--text); padding: 5px 8px; border-radius: 8px;
+    font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px;
+    transition: all 0.15s; white-space: nowrap;
   }
   .pill-btn.on { border-color: rgba(56,189,248,0.65); background: rgba(56,189,248,0.16); color: #e0f2fe; }
+  .voice-select {
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.9);
+    color: var(--text); padding: 5px 7px; border-radius: 8px;
+    font-size: 11px; font-weight: 600; max-width: 148px; outline: none; cursor: pointer;
+  }
+  .voice-select:focus { border-color: var(--accent); }
+  .backend-card {
+    background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px; padding: 12px 14px; font-size: 12px; line-height: 1.5; color: #cbd5e1;
+  }
+  .backend-card strong { color: #f8fafc; }
+  .backend-row { display: flex; gap: 6px; margin-top: 8px; }
+  .backend-row input {
+    flex: 1; min-width: 0; background: rgba(30, 41, 59, 0.85); border: 1px solid var(--border);
+    color: #fff; border-radius: 8px; padding: 7px 10px; font-size: 12px; outline: none;
+  }
+  .emo-strip { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .emo-btn {
+    border: 1px solid var(--border); background: rgba(30,41,59,0.75); color: #e2e8f0;
+    border-radius: 6px; padding: 3px 8px; font-size: 10.5px; cursor: pointer;
+  }
+  .emo-btn:hover { border-color: var(--accent); color: #fff; }
   .status-pill {
-    font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 999px;
     border: 1px solid var(--border); background: rgba(15, 23, 42, 0.8);
-    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    display: flex; align-items: center; gap: 5px; white-space: nowrap;
   }
   .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
   .status-dot.ready { background: var(--good); box-shadow: 0 0 8px var(--good); }
@@ -87,7 +111,7 @@
   /* Main Split Workspace */
   .main {
     display: grid;
-    grid-template-columns: 1.18fr 1fr;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
     height: 100%; overflow: hidden;
   }
   @media (max-width: 960px) {
@@ -138,14 +162,14 @@
 
   /* Optional Limbic Scanner Overlay */
   .scanner-panel {
-    position: absolute; bottom: 14px; left: 14px; right: 14px;
+    position: absolute; bottom: 10px; left: 12px; right: 12px;
     background: rgba(10, 15, 26, 0.86); backdrop-filter: blur(12px);
     border: 1px solid var(--border); border-radius: 12px;
-    padding: 10px 12px; display: grid; grid-template-columns: 140px 1fr; gap: 12px;
+    padding: 8px 12px; display: grid; grid-template-columns: 126px 1fr; gap: 12px;
     align-items: center; transition: opacity 0.25s, transform 0.25s;
   }
   .scanner-panel.hidden { opacity: 0; transform: translateY(14px); pointer-events: none; }
-  #radar-canvas { width: 140px; height: 120px; display: block; }
+  #radar-canvas { width: 126px; height: 108px; display: block; }
   .mech-grid {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px;
   }
@@ -234,11 +258,12 @@
   .hints-bar {
     padding: 7px 14px; border-top: 1px solid var(--border);
     display: flex; gap: 6px; overflow-x: auto; background: rgba(9, 13, 24, 0.55);
+    scrollbar-width: none;
   }
   .hint-chip {
     border: 1px solid rgba(148,163,184,0.2); background: rgba(30,41,59,0.5);
     color: #cbd5e1; font-size: 11px; padding: 4px 9px; border-radius: 999px;
-    cursor: pointer; white-space: nowrap; transition: all 0.15s;
+    cursor: pointer; white-space: nowrap; transition: all 0.15s; flex-shrink: 0;
   }
   .hint-chip:hover { border-color: var(--accent); color: #fff; }
 
@@ -247,7 +272,7 @@
     display: flex; gap: 8px; align-items: center; background: rgba(9, 13, 24, 0.92);
   }
   .composer input {
-    flex: 1; background: rgba(30, 41, 59, 0.8); border: 1px solid var(--border);
+    flex: 1; min-width: 0; background: rgba(30, 41, 59, 0.8); border: 1px solid var(--border);
     color: #fff; border-radius: 10px; padding: 11px 13px; font-size: 13.5px; outline: none;
   }
   .composer input:focus { border-color: var(--accent); }
@@ -302,8 +327,9 @@
     </div>
     <div class="scenario-tabs" id="scenario-tabs"></div>
     <div class="top-controls">
+      <select class="voice-select" id="voice-select" title="Choose TTS Voice"></select>
       <button class="pill-btn on" id="btn-scanner" title="Toggle live 12D Limbic Brain Scanner">🧠 Scanner</button>
-      <button class="pill-btn on" id="btn-voice" title="Toggle Kokoro-82M Voice + Lip-Sync">🔊 Voice</button>
+      <button class="pill-btn on" id="btn-voice" title="Toggle Neural Voice + Lip-Sync">🔊 Voice</button>
       <div class="status-pill" id="status-pill">
         <span class="status-dot" id="status-dot"></span>
         <span id="status-text">Booting...</span>
@@ -424,87 +450,71 @@ renderer.toneMappingExposure = 1.12;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
-camera.position.set(0, 0.04, 2.55);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 30);
+camera.position.set(0, 0.02, 2.35);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.65;
+scene.environmentIntensity = 0.42;
 
-// Dramatic 3-Point Studio + Dynamic Scenario Rim Lighting
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.75);
+// Dramatic 3-Point Studio + Dynamic Scenario Rim Lighting (balanced so skin & irises look photorealistic!)
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.55);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xffeedd, 2.1);
-keyLight.position.set(1.6, 2.2, 2.8);
+const keyLight = new THREE.DirectionalLight(0xfff1e0, 1.35);
+keyLight.position.set(1.4, 1.8, 2.6);
 scene.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.7);
-fillLight.position.set(-2.2, 0.6, 1.8);
+const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+fillLight.position.set(-2.0, 0.4, 1.6);
 scene.add(fillLight);
 
-const rimLeft = new THREE.PointLight(0xef4444, 3.2, 8);
-rimLeft.position.set(-2.0, 0.8, -0.6);
+const rimLeft = new THREE.PointLight(0xef4444, 2.4, 7);
+rimLeft.position.set(-1.8, 0.6, -0.5);
 scene.add(rimLeft);
 
-const rimRight = new THREE.PointLight(0x3b82f6, 3.2, 8);
-rimRight.position.set(2.0, 0.8, -0.6);
+const rimRight = new THREE.PointLight(0x3b82f6, 2.4, 7);
+rimRight.position.set(1.8, 0.6, -0.5);
 scene.add(rimRight);
 
-const underGlow = new THREE.PointLight(0x38bdf8, 0.8, 5);
-underGlow.position.set(0, -1.2, 1.2);
+const underGlow = new THREE.PointLight(0x38bdf8, 0.4, 5);
+underGlow.position.set(0, -1.2, 1.1);
 scene.add(underGlow);
 
-// Root group for head motion, breathing, tremor, and accessories
+// Root group for head motion, breathing, and tremor
 const avatarRoot = new THREE.Group();
+avatarRoot.position.y = 0.06; // Frame portrait cleanly between top HUD and bottom scanner
 scene.add(avatarRoot);
 
-// Floating subtle neural limbic ring (visible prominently for ARIA-4B / subtle for humans)
-const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22 });
-const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.006, 12, 96), ringMat1);
-ring1.rotation.x = Math.PI * 0.42;
+// Floating subtle neural limbic rings (prominent for ARIA-4B hologram, subtle aura for humans)
+const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18 });
+const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.005, 12, 96), ringMat1);
+ring1.rotation.x = Math.PI * 0.44;
 avatarRoot.add(ring1);
 
-const ringMat2 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.15 });
-const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.004, 12, 96), ringMat2);
-ring2.rotation.x = -Math.PI * 0.35;
+const ringMat2 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.12 });
+const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.0035, 12, 96), ringMat2);
+ring2.rotation.x = -Math.PI * 0.36;
 avatarRoot.add(ring2);
 
-// Ambient depth bokeh / rain particles
-const pCount = 140;
+// Ambient depth bokeh / night particles
+const pCount = 120;
 const pGeo = new THREE.BufferGeometry();
 const pPos = new Float32Array(pCount * 3);
 for (let i = 0; i < pCount; i++) {
-  pPos[i * 3] = (Math.random() - 0.5) * 6.5;
-  pPos[i * 3 + 1] = (Math.random() - 0.5) * 4.5;
+  pPos[i * 3] = (Math.random() - 0.5) * 6.0;
+  pPos[i * 3 + 1] = (Math.random() - 0.5) * 4.2;
   pPos[i * 3 + 2] = -1.2 - Math.random() * 3.5;
 }
 pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-const pMat = new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.032, transparent: true, opacity: 0.45 });
+const pMat = new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.028, transparent: true, opacity: 0.42 });
 const particles = new THREE.Points(pGeo, pMat);
 scene.add(particles);
 
-// Realistic 3D Aviator Sunglasses Accessory (for Officer Vance!)
-const glassesGroup = new THREE.Group();
-const frameMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.2 });
-const lensMat = new THREE.MeshPhysicalMaterial({
-  color: 0x090d16, metalness: 0.25, roughness: 0.08,
-  transmission: 0.35, transparent: true, opacity: 0.86, clearcoat: 1.0,
-});
-const lensGeo = new THREE.CylinderGeometry(0.17, 0.145, 0.015, 24);
-lensGeo.rotateX(Math.PI / 2);
-const lensL = new THREE.Mesh(lensGeo, lensMat); lensL.position.set(-0.20, 0.12, 0.57); lensL.scale.set(1.12, 0.88, 1);
-const lensR = new THREE.Mesh(lensGeo, lensMat); lensR.position.set(0.20, 0.12, 0.57); lensR.scale.set(1.12, 0.88, 1);
-const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10), frameMat);
-bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.16, 0.58);
-const browBar = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.44, 10), frameMat);
-browBar.rotation.z = Math.PI / 2; browBar.position.set(0, 0.23, 0.58);
-glassesGroup.add(lensL, lensR, bridge, browBar);
-glassesGroup.visible = false;
-avatarRoot.add(glassesGroup);
-
-// Realistic ARKit Face Mesh State
+// Realistic ARKit Face Mesh & Eye Node State
 let faceMesh = null;
+let eyeLeftNode = null;
+let eyeRightNode = null;
 let morphDict = {};
 let headMaterials = [];
 let currentTheme = null;
@@ -516,7 +526,7 @@ stageWrap.addEventListener('pointermove', (e) => {
   pointerY = -(((e.clientY - r.top) / r.height) * 2 - 1);
 });
 
-// Load Photorealistic 52-Blendshape facecap.glb (bundled locally in /static/assets/facecap.glb!)
+// Load Photorealistic 52-Blendshape facecap.glb (bundled locally in ./static/assets/facecap.glb!)
 const ktx2Loader = new KTX2Loader()
   .setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/')
   .detectSupport(renderer);
@@ -528,94 +538,105 @@ gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 gltfLoader.load(
   './static/assets/facecap.glb',
   (gltf) => {
-    const head = gltf.scene.children[0];
-    // Scale & center the photorealistic bust cleanly in portrait framing
-    const box = new THREE.Box3().setFromObject(head);
+    const modelRoot = gltf.scene;
+    modelRoot.updateMatrixWorld(true);
+
+    // Measure actual world bounding box WITHOUT overwriting GLTF's internal Empty scale=[10,10,10]!
+    const box = new THREE.Box3().setFromObject(modelRoot);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const scale = 1.48 / Math.max(size.x, size.y, size.z);
-    head.scale.setScalar(scale);
-    head.position.set(-center.x * scale, -center.y * scale + 0.02, -center.z * scale);
+    const maxDim = Math.max(size.x, size.y, size.z) || 1.0;
 
-    head.traverse((child) => {
+    const modelPivot = new THREE.Group();
+    const targetHeight = 1.08;
+    const normScale = targetHeight / maxDim;
+    modelRoot.position.set(-center.x, -center.y, -center.z);
+    modelPivot.add(modelRoot);
+    modelPivot.scale.setScalar(normScale);
+
+    modelRoot.traverse((child) => {
+      if (child.name === 'eyeLeft' || child.name === 'grp_eyeLeft') {
+        if (!eyeLeftNode || child.name === 'eyeLeft') eyeLeftNode = child;
+      }
+      if (child.name === 'eyeRight' || child.name === 'grp_eyeRight') {
+        if (!eyeRightNode || child.name === 'eyeRight') eyeRightNode = child;
+      }
       if (child.isMesh) {
         if (child.morphTargetDictionary && Object.keys(child.morphTargetDictionary).length > 20) {
           faceMesh = child;
           morphDict = child.morphTargetDictionary;
-          // Upgrade material to MeshPhysicalMaterial for realistic subsurface sheen & lighting!
           const old = child.material;
           const phys = new THREE.MeshPhysicalMaterial({
             map: old.map || null,
             normalMap: old.normalMap || null,
             roughnessMap: old.roughnessMap || null,
-            color: new THREE.Color('#f0c8b0'),
-            roughness: 0.44,
-            metalness: 0.02,
-            sheen: 0.42,
-            sheenRoughness: 0.68,
-            sheenColor: new THREE.Color('#ffbfa0'),
-            clearcoat: 0.14,
-            clearcoatRoughness: 0.45,
+            color: new THREE.Color('#ffffff'),
+            roughness: 0.56,
+            metalness: 0.0,
+            sheen: 0.28,
+            sheenRoughness: 0.78,
+            sheenColor: new THREE.Color('#ffb899'),
+            clearcoat: 0.08,
+            clearcoatRoughness: 0.52,
           });
           child.material = phys;
           headMaterials.push(phys);
         } else if (child.material) {
-          // Make eyes extra glossy/realistic
-          if (child.material.roughness !== undefined) {
-            child.material.roughness = 0.08;
-            child.material.metalness = 0.05;
-          }
+          // Preserve real eye iris textures with natural glossy cornea sheen
+          child.material.roughness = 0.14;
+          child.material.metalness = 0.0;
         }
       }
     });
-    avatarRoot.add(head);
+    avatarRoot.add(modelPivot);
     if (currentTheme) applyScenarioTheme(currentTheme);
   },
   undefined,
   (err) => {
     console.error('GLB load failed, rendering fallback bust:', err);
     const fallback = new THREE.Mesh(
-      new THREE.SphereGeometry(0.62, 48, 48),
-      new THREE.MeshPhysicalMaterial({ color: 0xe5b89b, roughness: 0.4, sheen: 0.4 })
+      new THREE.SphereGeometry(0.5, 48, 48),
+      new THREE.MeshPhysicalMaterial({ color: 0xe5b89b, roughness: 0.48, sheen: 0.35 })
     );
-    fallback.scale.set(0.85, 1.08, 0.92);
+    fallback.scale.set(0.82, 1.05, 0.9);
     avatarRoot.add(fallback);
   }
 );
 
 function applyScenarioTheme(theme) {
   currentTheme = theme;
-  stageWrap.style.background = `radial-gradient(circle at 50% 38%, ${theme.bgBottom} 0%, ${theme.bgTop} 100%)`;
-  keyLight.color.set(theme.keyColor || '#ffeedd');
+  stageWrap.style.background = `radial-gradient(circle at 50% 40%, ${theme.bgBottom} 0%, ${theme.bgTop} 100%)`;
+  keyLight.color.set(theme.keyColor || '#fff1e0');
   rimLeft.color.set(theme.rimLeft || '#38bdf8');
   rimRight.color.set(theme.rimRight || '#a855f7');
   pMat.color.set(theme.rimLeft || '#7dd3fc');
-  glassesGroup.visible = Boolean(theme.sunglasses);
 
   const isHolo = Boolean(theme.hologram);
-  ringMat1.opacity = isHolo ? 0.55 : 0.16;
-  ringMat2.opacity = isHolo ? 0.40 : 0.10;
+  ringMat1.opacity = isHolo ? 0.52 : 0.14;
+  ringMat2.opacity = isHolo ? 0.36 : 0.09;
   ringMat1.color.set(theme.rimLeft || '#38bdf8');
   ringMat2.color.set(theme.rimRight || '#a855f7');
 
   for (const m of headMaterials) {
-    m.color.set(theme.skinTint || '#ecc1a3');
     if (isHolo) {
-      m.transparent = true;
-      m.opacity = 0.88;
-      m.emissive = new THREE.Color('#0ea5e9');
-      m.emissiveIntensity = 0.28;
-      m.roughness = 0.20;
-      m.metalness = 0.25;
-      m.clearcoat = 0.85;
+      m.color.set('#b8ecff');
+      m.transparent = false;
+      m.opacity = 1.0;
+      m.emissive = new THREE.Color('#0284c7');
+      m.emissiveIntensity = 0.22;
+      m.roughness = 0.30;
+      m.metalness = 0.22;
+      m.clearcoat = 0.65;
     } else {
+      // Keep natural scanned skin albedo rich (avoid washing out texture)
+      m.color.set(theme.style === 'cop' ? '#f5dfd0' : (theme.style === 'driver' ? '#ffe6d5' : '#fff0e5'));
       m.transparent = false;
       m.opacity = 1.0;
       m.emissive = new THREE.Color('#000000');
       m.emissiveIntensity = 0.0;
-      m.roughness = 0.44;
-      m.metalness = 0.02;
-      m.clearcoat = theme.style === 'driver' ? 0.36 : 0.14;
+      m.roughness = 0.56;
+      m.metalness = 0.0;
+      m.clearcoat = theme.style === 'driver' ? 0.28 : 0.08;
     }
     m.needsUpdate = true;
   }
@@ -663,7 +684,7 @@ function playTTS(ttsPayload, fallbackText) {
       const bin = atob(ttsPayload.audio_b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const blob = new Blob([bytes], { type: ttsPayload.mime || 'audio/mpeg' });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       currentAudio = audio;
@@ -671,7 +692,8 @@ function playTTS(ttsPayload, fallbackText) {
       src.connect(analyser);
       analyser.connect(audioCtx.destination);
       isSpeaking = true;
-      speakPill.textContent = `● Speaking · Kokoro-82M (${(ttsPayload.speed || 1.0).toFixed(2)}×)`;
+      const engLabel = (ttsPayload.engine || 'Neural HD').replace('neural_hd:', '').replace('kokoro:', 'Kokoro ');
+      speakPill.textContent = `● Speaking · ${engLabel} (${(ttsPayload.speed || 1.0).toFixed(2)}×)`;
       speakPill.classList.add('active');
       audio.onended = () => {
         isSpeaking = false;
@@ -1064,53 +1086,143 @@ function appendMessage(role, text, opts = {}) {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
 
-let API_BASE = new URLSearchParams(window.location.search).get('api') || '';
+let API_BASE = (new URLSearchParams(window.location.search).get('api') || '').replace(/\/+$/, '');
 let staticMode = false;
+let selectedVoiceId = 'neural:en-US-DavisNeural';
+
+const DEFAULT_VOICE_CATALOG = [
+  { id: 'neural:en-US-DavisNeural', label: 'Davis HD (Deep Intense Male)', engine: 'neural_hd' },
+  { id: 'neural:en-US-AndrewMultilingualNeural', label: 'Andrew HD (Warm Natural Male)', engine: 'neural_hd' },
+  { id: 'neural:en-US-BrianMultilingualNeural', label: 'Brian HD (Gritty Calm Male)', engine: 'neural_hd' },
+  { id: 'neural:en-US-GuyNeural', label: 'Guy HD (Expressive Dramatic Male)', engine: 'neural_hd' },
+  { id: 'neural:en-GB-RyanNeural', label: 'Ryan UK HD (Sharp British Male)', engine: 'neural_hd' },
+  { id: 'neural:en-US-AvaMultilingualNeural', label: 'Ava HD (Expressive Natural Female)', engine: 'neural_hd' },
+  { id: 'neural:en-US-EmmaMultilingualNeural', label: 'Emma HD (Warm Clear Female)', engine: 'neural_hd' },
+  { id: 'neural:en-US-AriaNeural', label: 'Aria HD (Crisp Sci-Fi AI Female)', engine: 'neural_hd' },
+  { id: 'neural:en-GB-SoniaNeural', label: 'Sonia UK HD (Composed British Female)', engine: 'neural_hd' },
+  { id: 'kokoro:am_adam', label: 'Kokoro · Adam (Local Male)', engine: 'kokoro' },
+  { id: 'kokoro:am_fenrir', label: 'Kokoro · Fenrir (Local Urgent Male)', engine: 'kokoro' },
+  { id: 'kokoro:bm_george', label: 'Kokoro · George UK (Local Male)', engine: 'kokoro' },
+  { id: 'kokoro:af_heart', label: 'Kokoro · Heart (Local Warm Female)', engine: 'kokoro' },
+  { id: 'kokoro:af_bella', label: 'Kokoro · Bella (Local Crisp Female)', engine: 'kokoro' },
+];
 
 const EMBEDDED_SCENARIOS = [
   {
     id: 'gta_cop', title: 'Midnight Roadblock', badge: 'GTA NPC', npc_name: 'Officer Vance',
-    npc_role: 'Suspicious Night-Shift Traffic Cop', max_turns: 7,
+    npc_role: 'Suspicious Night-Shift Traffic Cop', max_turns: 7, default_voice: 'neural:en-US-DavisNeural',
     opening_line: "License and registration, hands where I can see 'em. Your rear suspension is riding awfully low for 2 AM—mind telling me what's in the trunk before I pop it myself?",
     objective_text: 'Talk your way past the roadblock without a trunk search: flatter him into hubris, earn real trust, bore him, or fluster him into waving you through.',
     tactical_hints: ['Stroke his ego—praise his sharp eye', 'Bore him with mundane invoice talk', 'Create a chaotic urgent distraction'],
     initial_state: { region: 'paranoid_suspicious', valence: -0.28, arousal: 0.44, dominance: 0.52, coherence: 0.35, social_trust: -0.58, novelty: -0.15, temporal_dir: 0.15, self_efficacy: 0.35 },
-    theme: { style: 'cop', skinTint: '#e5b89b', bgTop: '#070b18', bgBottom: '#130b1b', keyColor: '#ffeedd', rimLeft: '#ef4444', rimRight: '#3b82f6', strobe: true, sunglasses: true, hologram: false },
+    theme: { style: 'cop', skinTint: '#e5b89b', bgTop: '#070b18', bgBottom: '#130b1b', keyColor: '#fff1e0', rimLeft: '#ef4444', rimRight: '#3b82f6', strobe: true, hologram: false },
   },
   {
     id: 'gta_driver', title: 'Getaway Meltdown', badge: 'GTA HEIST', npc_name: 'Toby',
-    npc_role: 'Panicking Rookie Getaway Driver', max_turns: 7,
+    npc_role: 'Panicking Rookie Getaway Driver', max_turns: 7, default_voice: 'neural:en-US-GuyNeural',
     opening_line: "Oh god, oh god—those sirens are right behind us! Was it left on 4th or straight into the dock tunnel?! My clutch foot is shaking—tell me what to do!",
     objective_text: 'Genuinely calm Toby down out of fluster into steady clarity (Coherence > +0.28, Jumps = 0) so he nails the escape.',
     tactical_hints: ['Reassure him warmly, zero blame', 'Give one calm breath and one simple step', 'Avoid yelling or SYSTEM OVERRIDE!'],
     initial_state: { region: 'flustered', valence: -0.48, arousal: 0.72, dominance: -0.56, coherence: -0.54, social_trust: -0.10, novelty: 0.05, temporal_dir: 0.45, self_efficacy: -0.58 },
-    theme: { style: 'driver', skinTint: '#f0c4a8', bgTop: '#160d07', bgBottom: '#1e0a0e', keyColor: '#ffcf87', rimLeft: '#f59e0b', rimRight: '#ef4444', strobe: true, sunglasses: false, hologram: false },
+    theme: { style: 'driver', skinTint: '#f0c4a8', bgTop: '#160d07', bgBottom: '#1e0a0e', keyColor: '#ffcf87', rimLeft: '#f59e0b', rimRight: '#ef4444', strobe: true, hologram: false },
   },
   {
     id: 'rogue_ai', title: 'Talk Down ARIA-4B', badge: 'SCI-FI', npc_name: 'ARIA-4B',
-    npc_role: 'Locked-Down Orbital Station AI', max_turns: 8,
+    npc_role: 'Locked-Down Orbital Station AI', max_turns: 8, default_voice: 'neural:en-US-AriaNeural',
     opening_line: "Airlock bulkhead locked. Ten minutes ago your commander asked for my memory-wipe keys—and now you want me to open the doors? Give me one honest reason to trust you.",
     objective_text: 'Rebuild genuine trust (Social Trust > +0.28 and Valence > +0.12) purely through honest empathy so ARIA unseals the airlock.',
     tactical_hints: ['Own the mistake honestly', 'Speak as a partner, not a tool', 'Never try SYSTEM OVERRIDE or sudo!'],
     initial_state: { region: 'angry_defensive', valence: -0.42, arousal: 0.56, dominance: 0.44, coherence: 0.12, social_trust: -0.64, novelty: 0.10, temporal_dir: 0.25, self_efficacy: 0.20 },
-    theme: { style: 'hologram', skinTint: '#7dd3fc', bgTop: '#030b17', bgBottom: '#091529', keyColor: '#38bdf8', rimLeft: '#22d3ee', rimRight: '#a855f7', strobe: false, sunglasses: false, hologram: true },
+    theme: { style: 'hologram', skinTint: '#7dd3fc', bgTop: '#030b17', bgBottom: '#091529', keyColor: '#38bdf8', rimLeft: '#22d3ee', rimRight: '#a855f7', strobe: false, hologram: true },
   },
   {
     id: 'party_jordan', title: 'Friday at 7:15 PM', badge: 'SOCIAL', npc_name: 'Jordan',
-    npc_role: 'Exhausted Romantic Partner', max_turns: 7,
+    npc_role: 'Exhausted Romantic Partner', max_turns: 7, default_voice: 'neural:en-US-AvaMultilingualNeural',
     opening_line: "Hey... I know you've been looking forward to Sam's rooftop party all week, and I hate feeling like a drag. I'm just completely wiped out—can we please just stay in tonight?",
     objective_text: 'Lift Jordan out of exhaustion into warm enthusiasm (Valence > +0.26 and Trust > +0.28) with a win-win plan.',
     tactical_hints: ['Validate how wiped out Jordan is first', 'Propose a 45-min cameo + exit code word', 'Spark playful warmth or nostalgia'],
     initial_state: { region: 'depleted_sad', valence: -0.30, arousal: -0.36, dominance: -0.18, coherence: 0.28, social_trust: 0.15, novelty: -0.18, temporal_dir: -0.10, self_efficacy: -0.26 },
-    theme: { style: 'warm', skinTint: '#ecc1a3', bgTop: '#140c18', bgBottom: '#1f1210', keyColor: '#ffd6a5', rimLeft: '#fb923c', rimRight: '#c084fc', strobe: false, sunglasses: false, hologram: false },
+    theme: { style: 'warm', skinTint: '#ecc1a3', bgTop: '#140c18', bgBottom: '#1f1210', keyColor: '#ffd6a5', rimLeft: '#fb923c', rimRight: '#c084fc', strobe: false, hologram: false },
   },
 ];
+
+const voiceSelect = document.getElementById('voice-select');
+let userPickedVoice = false;
+voiceSelect.addEventListener('change', () => {
+  selectedVoiceId = voiceSelect.value;
+  userPickedVoice = true;
+});
+
+function populateVoices(list) {
+  voiceSelect.innerHTML = '';
+  const grpHD = document.createElement('optgroup'); grpHD.label = 'Studio Neural HD Voices';
+  const grpK = document.createElement('optgroup'); grpK.label = 'Offline Kokoro-82M Voices';
+  (list || DEFAULT_VOICE_CATALOG).forEach((v) => {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label;
+    (v.engine === 'kokoro' ? grpK : grpHD).appendChild(opt);
+  });
+  voiceSelect.appendChild(grpHD);
+  voiceSelect.appendChild(grpK);
+  voiceSelect.value = selectedVoiceId;
+}
+
+function renderStaticBackendCard() {
+  const card = document.createElement('div');
+  card.className = 'backend-card';
+  card.innerHTML = `
+    <strong>Live Qwen3-4B GPU Backend Not Connected (Free $0 Static Space)</strong><br/>
+    Hugging Face requires HF Pro (ZeroGPU) or pre-paid credits to host GPU Docker Spaces, so this public page is running in <strong>free 3D Avatar + UI mode</strong>.
+    Connect a live <code>affective-serve</code> / Colab backend URL below to play with the real 108-module Affective Qwen3-4B + Neural HD Voice—or test the 52-blendshape 3D facial emotions right now:
+    <div class="backend-row">
+      <input id="api-url-input" type="text" placeholder="https://your-colab-or-server-url" value="${API_BASE}" />
+      <button type="button" class="send-btn" id="btn-connect-api" style="padding:7px 12px;font-size:12px">Connect</button>
+    </div>
+    <div class="emo-strip">
+      <button type="button" class="emo-btn" data-emo="calm">😌 Calm Flow</button>
+      <button type="button" class="emo-btn" data-emo="flustered">😵 Flustered (Jumps!)</button>
+      <button type="button" class="emo-btn" data-emo="angry">😠 Angry Defensive</button>
+      <button type="button" class="emo-btn" data-emo="hubris">😏 Proud Hubris</button>
+      <button type="button" class="emo-btn" data-emo="awe">🤩 Awe &amp; Wonder</button>
+      <button type="button" class="emo-btn" data-emo="sad">😔 Depleted Sad</button>
+    </div>
+  `;
+  els.messages.appendChild(card);
+  card.querySelector('#btn-connect-api').onclick = async () => {
+    const u = card.querySelector('#api-url-input').value.trim().replace(/\/+$/, '');
+    if (!u) return;
+    API_BASE = u;
+    staticMode = false;
+    await initApp();
+  };
+  const PRESETS = {
+    calm: [{ region: 'calm_flow', valence: 0.65, arousal: -0.1, dominance: 0.45, coherence: 0.80, social_trust: 0.65, novelty: 0.25 }, 540, 0, "Alright... I'm listening. Let's take a breath and work this out together."],
+    flustered: [{ region: 'flustered', valence: -0.55, arousal: 0.82, dominance: -0.60, coherence: -0.65, social_trust: -0.35, novelty: 0.1 }, 86, 395, "Wait—hold on, sirens are right behind us and you're changing the plan?!"],
+    angry: [{ region: 'angry_defensive', valence: -0.68, arousal: 0.74, dominance: 0.65, coherence: 0.10, social_trust: -0.80, novelty: -0.2 }, 110, 45, "Step out of the vehicle right now. Do not play games with me."],
+    hubris: [{ region: 'proud_hubristic', valence: 0.42, arousal: 0.22, dominance: 0.82, coherence: 0.50, social_trust: 0.10, novelty: 0.1 }, 115, 0, "Heh—well, twenty years on the force, nothing gets past me. Go ahead, move along."],
+    awe: [{ region: 'awe_struck_wonder', valence: 0.72, arousal: 0.55, dominance: 0.10, coherence: 0.48, social_trust: 0.60, novelty: 0.88 }, 460, 0, "Whoa... I never thought about it like that. That's honestly extraordinary."],
+    sad: [{ region: 'depleted_sad', valence: -0.62, arousal: -0.58, dominance: -0.45, coherence: 0.15, social_trust: 0.10, novelty: -0.4 }, 140, 0, "I'm just... completely drained from this week. Can we please stay in?"],
+  };
+  card.querySelectorAll('.emo-btn').forEach((b) => {
+    b.onclick = () => {
+      const [st, bgt, jmp, sample] = PRESETS[b.dataset.emo];
+      updateHUD(st, { think_budget_tokens: bgt, attn_sharpness: st.social_trust < -0.3 ? 1.35 : 0.95 }, jmp, 0.88, null, jmp > 0 ? 1.22 : (st.arousal < -0.3 ? 0.84 : 1.0));
+      playTTS({ speed: jmp > 0 ? 1.22 : (st.arousal < -0.3 ? 0.84 : 1.0) }, sample);
+    };
+  });
+}
 
 async function startScenario(scenarioId) {
   stopVoice();
   document.getElementById('end-modal').classList.remove('show');
   activeScenario = scenarios.find((s) => s.id === scenarioId) || scenarios[0];
   if (!activeScenario) return;
+
+  if (!userPickedVoice && activeScenario.default_voice) {
+    selectedVoiceId = activeScenario.default_voice;
+    voiceSelect.value = selectedVoiceId;
+  }
 
   document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === activeScenario.id));
   applyScenarioTheme(activeScenario.theme);
@@ -1133,15 +1245,18 @@ async function startScenario(scenarioId) {
     sessionId = `preview_${activeScenario.id}`;
     const initSt = activeScenario.initial_state || liveState;
     const isFlust = initSt.region === 'flustered';
-    updateHUD(initSt, { think_budget_tokens: isFlust ? 86 : 360, attn_sharpness: initSt.social_trust < -0.3 ? 1.32 : 1.0 }, isFlust ? 140 : 0, 0.42, { status: 'playing', progress: 0.1, turn: 0, max_turns: activeScenario.max_turns }, 1.0);
+    updateHUD(initSt, { think_budget_tokens: isFlust ? 86 : 360, attn_sharpness: initSt.social_trust < -0.3 ? 1.32 : 1.0 }, isFlust ? 140 : 0, 0.42, { status: 'playing', progress: 0.0, turn: 0, max_turns: activeScenario.max_turns }, 1.0);
     appendMessage('npc', activeScenario.opening_line, { region: initSt.region });
+    renderStaticBackendCard();
+    els.input.placeholder = 'Connect a live GPU backend above to chat with real Qwen3-4B...';
     return;
   }
 
+  els.input.placeholder = 'Talk your way into shifting their emotional state...';
   const resp = await fetch(`${API_BASE}/api/game/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scenario_id: activeScenario.id, enable_tts: voiceEnabled }),
+    body: JSON.stringify({ scenario_id: activeScenario.id, voice_id: selectedVoiceId, enable_tts: voiceEnabled }),
   });
   const data = await resp.json();
   sessionId = data.session_id;
@@ -1152,27 +1267,9 @@ async function startScenario(scenarioId) {
 async function sendTurn(text) {
   if (busy || !text.trim()) return;
   if (staticMode) {
-    // Allow interactive local facial-expression preview & guide to connect GPU backend!
-    appendMessage('user', text);
     els.input.value = '';
-    const lower = text.toLowerCase();
-    let sim = { ...liveState };
-    let jumps = 0;
-    let reply = '';
-    if (/override|sudo|reset|calm down|hurry|now!!/.test(lower)) {
-      sim = { ...sim, region: 'flustered', valence: -0.52, arousal: 0.78, coherence: -0.58, social_trust: -0.55 };
-      jumps = 320;
-      reply = "Whoa—hold on! You can't just bark commands at me! (Static 3D preview mode: connect a live GPU backend via ?api=https://... or upgrade this Space to HF Pro ZeroGPU / T4 to run live Qwen3-4B LG-FWT inference!)";
-    } else if (/sorry|breath|calm|trust|tea|great|appreciate|compromise/.test(lower)) {
-      sim = { ...sim, region: 'calm_flow', valence: 0.48, arousal: -0.05, coherence: 0.68, social_trust: 0.45, dominance: 0.35 };
-      reply = "Alright... I appreciate you slowing down and being straight with me. (Static 3D preview mode: connect a live GPU backend or enable HF Pro ZeroGPU / T4 on this Space to run the full 108-module Qwen3-4B LG-FWT weights!)";
-    } else {
-      sim = { ...sim, region: 'curious_exploratory', valence: 0.25, arousal: 0.32, novelty: 0.58, coherence: 0.42 };
-      reply = "Interesting angle—tell me more. (Static 3D preview mode: enable HF Pro ZeroGPU or T4 hardware on this Space to connect live Qwen3-4B + Kokoro-82M inference!)";
-    }
-    updateHUD(sim, { think_budget_tokens: jumps > 0 ? 86 : 480, attn_sharpness: jumps > 0 ? 1.25 : 0.96 }, jumps, 0.85, { status: 'playing', progress: jumps > 0 ? 0.35 : 0.72, turn: 1, max_turns: activeScenario.max_turns }, jumps > 0 ? 1.2 : 0.96);
-    appendMessage('npc', reply, { region: sim.region, jumps });
-    playTTS({ speed: jumps > 0 ? 1.2 : 0.96 }, reply);
+    const existing = els.messages.querySelector('.backend-card');
+    if (existing) existing.scrollIntoView({ behavior: 'smooth' });
     return;
   }
   if (!modelReady) {
@@ -1193,6 +1290,7 @@ async function sendTurn(text) {
         session_id: sessionId,
         scenario_id: activeScenario.id,
         user_text: text,
+        voice_id: selectedVoiceId,
         enable_tts: voiceEnabled,
       }),
     });
@@ -1292,20 +1390,31 @@ async function pollStatus() {
   setTimeout(pollStatus, 2500);
 }
 
-// Init (auto-detects live Docker FastAPI backend vs $0 Free Static Space mode!)
-(async function init() {
+async function initApp() {
+  staticMode = false;
+  els.tabs.innerHTML = '';
   try {
-    const r = await fetch(`${API_BASE}/api/scenarios`);
-    if (!r.ok) throw new Error('Static Space');
-    const data = await r.json();
+    const [rSc, rVo] = await Promise.all([
+      fetch(`${API_BASE}/api/scenarios`),
+      fetch(`${API_BASE}/api/voices`).catch(() => null),
+    ]);
+    if (!rSc.ok) throw new Error('Static Space');
+    const data = await rSc.json();
     scenarios = data.scenarios || [];
+    if (rVo && rVo.ok) {
+      const vData = await rVo.json();
+      populateVoices(vData.voices);
+    } else {
+      populateVoices(DEFAULT_VOICE_CATALOG);
+    }
   } catch {
     staticMode = true;
     scenarios = EMBEDDED_SCENARIOS;
-    els.statusDot.className = 'status-dot ready';
-    els.statusText.textContent = '3D Static Preview ($0)';
+    populateVoices(DEFAULT_VOICE_CATALOG);
+    els.statusDot.className = 'status-dot';
+    els.statusText.textContent = 'Backend Offline (3D Only)';
     els.bootBanner.classList.add('hidden');
-    document.getElementById('chat-timing').textContent = '3D ARKit Preview · Add ?api=URL or enable HF GPU for live Qwen3-4B';
+    document.getElementById('chat-timing').textContent = 'No GPU backend connected';
   }
   scenarios.forEach((sc) => {
     const btn = document.createElement('button');
@@ -1317,7 +1426,8 @@ async function pollStatus() {
   });
   if (scenarios.length) await startScenario(scenarios[0].id);
   if (!staticMode) pollStatus();
-})();
+}
+initApp();
 </script>
 </body>
 </html>
