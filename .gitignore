@@ -7,3 +7,6 @@ checkpoints/
 colab_outputs/*.pt
 *.tar.gz
 .DS_Store
+
+hf_model_repo/
+hf_space/affective_llm/

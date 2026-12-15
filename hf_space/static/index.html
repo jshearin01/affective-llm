@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Affective LLM — 3D Manipulation Arena</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: rgba(13, 18, 30, 0.88);
+    --panel-solid: #0d121e;
+    --border: rgba(148, 163, 184, 0.16);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --good: #10b981;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+    --purple: #a855f7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .app {
+    display: grid;
+    grid-template-rows: 56px 1fr;
+    height: 100vh; width: 100vw;
+  }
+  /* Top Navigation */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; gap: 12px;
+    background: rgba(9, 13, 24, 0.96);
+    border-bottom: 1px solid var(--border);
+    z-index: 20;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px;
+    letter-spacing: 0.02em; white-space: nowrap;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg, #38bdf8, #ec4899);
+    box-shadow: 0 0 12px #38bdf8;
+  }
+  .scenario-tabs {
+    display: flex; gap: 6px; overflow-x: auto; padding: 2px 0;
+  }
+  .tab-btn {
+    border: 1px solid var(--border); background: rgba(30, 41, 59, 0.55);
+    color: var(--muted); padding: 6px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: all 0.18s ease; display: flex; align-items: center; gap: 6px;
+  }
+  .tab-btn:hover { color: var(--text); border-color: rgba(148, 163, 184, 0.4); }
+  .tab-btn.active {
+    background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(168,85,247,0.22));
+    color: #fff; border-color: rgba(56,189,248,0.65);
+    box-shadow: 0 0 16px rgba(56,189,248,0.18);
+  }
+  .tab-badge {
+    font-size: 9px; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.1); letter-spacing: 0.05em;
+  }
+  .top-controls {
+    display: flex; align-items: center; gap: 8px;
+  }
+  .pill-btn {
+    border: 1px solid var(--border); background: rgba(30, 41, 59, 0.65);
+    color: var(--text); padding: 5px 10px; border-radius: 8px;
+    font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 5px;
+    transition: all 0.15s;
+  }
+  .pill-btn.on { border-color: rgba(56,189,248,0.65); background: rgba(56,189,248,0.16); color: #e0f2fe; }
+  .status-pill {
+    font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.8);
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  .status-dot.ready { background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .status-dot.err { background: var(--bad); }
+
+  /* Main Split Workspace */
+  .main {
+    display: grid;
+    grid-template-columns: 1.18fr 1fr;
+    height: 100%; overflow: hidden;
+  }
+  @media (max-width: 960px) {
+    .main { grid-template-columns: 1fr; grid-template-rows: 46vh 1fr; }
+  }
+
+  /* Left: 3D Avatar Cinema Stage */
+  .stage-wrap {
+    position: relative; overflow: hidden;
+    background: radial-gradient(circle at 50% 40%, #131c31 0%, #060911 100%);
+    border-right: 1px solid var(--border);
+  }
+  #avatar-canvas { width: 100%; height: 100%; display: block; }
+
+  .hud-top {
+    position: absolute; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    pointer-events: none;
+  }
+  .mission-card {
+    pointer-events: auto;
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 14px; max-width: 380px;
+  }
+  .mission-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .mission-sub { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+  .progress-row {
+    display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--muted);
+  }
+  .progress-bar {
+    flex: 1; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.18); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #10b981);
+    transition: width 0.5s ease;
+  }
+  .emotion-badge {
+    pointer-events: auto;
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 12px; text-align: right; min-width: 150px;
+  }
+  .emotion-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .emotion-name { font-size: 14px; font-weight: 700; margin-top: 2px; color: #38bdf8; }
+  .emotion-meta { font-size: 10px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* Optional Limbic Scanner Overlay */
+  .scanner-panel {
+    position: absolute; bottom: 14px; left: 14px; right: 14px;
+    background: rgba(10, 15, 26, 0.86); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; display: grid; grid-template-columns: 140px 1fr; gap: 12px;
+    align-items: center; transition: opacity 0.25s, transform 0.25s;
+  }
+  .scanner-panel.hidden { opacity: 0; transform: translateY(14px); pointer-events: none; }
+  #radar-canvas { width: 140px; height: 120px; display: block; }
+  .mech-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px;
+  }
+  .mech-item { font-size: 11px; }
+  .mech-head { display: flex; justify-content: space-between; color: var(--muted); margin-bottom: 3px; }
+  .mech-head strong { color: var(--text); font-variant-numeric: tabular-nums; }
+  .mech-track { height: 5px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+  .mech-fill { height: 100%; border-radius: 999px; transition: width 0.45s ease; background: var(--accent); }
+
+  /* Loading Splash Overlay on Stage */
+  .boot-banner {
+    position: absolute; bottom: 148px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(56,189,248,0.45);
+    padding: 10px 16px; border-radius: 12px; min-width: 300px; text-align: center;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45); z-index: 15;
+  }
+  .boot-banner.hidden { display: none; }
+  .boot-text { font-size: 12px; font-weight: 600; color: #e0f2fe; }
+  .boot-track { margin-top: 7px; height: 5px; background: rgba(148,163,184,0.2); border-radius: 999px; overflow: hidden; }
+  .boot-fill { height: 100%; width: 10%; background: linear-gradient(90deg, #38bdf8, #a855f7); transition: width 0.4s; }
+
+  /* Speaking Wave Indicator */
+  .speak-pill {
+    position: absolute; top: 82px; right: 14px;
+    background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.55);
+    color: #a7f3d0; font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    display: none; align-items: center; gap: 6px;
+  }
+  .speak-pill.active { display: flex; }
+
+  /* Right: Dialogue & Input Console */
+  .chat-pane {
+    display: grid; grid-template-rows: auto 1fr auto auto;
+    height: 100%; background: var(--panel-solid); overflow: hidden;
+  }
+  .chat-header {
+    padding: 10px 16px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: var(--muted);
+  }
+  .chat-header strong { color: var(--text); }
+  .reset-btn {
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    padding: 4px 9px; border-radius: 7px; font-size: 11px; cursor: pointer;
+  }
+  .reset-btn:hover { color: #fff; border-color: rgba(255,255,255,0.35); }
+
+  .messages {
+    overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .msg {
+    max-width: 90%; padding: 10px 13px; border-radius: 13px; font-size: 13.5px; line-height: 1.5;
+    animation: fadeIn 0.22s ease;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .msg.npc {
+    align-self: flex-start; background: rgba(30, 41, 59, 0.78);
+    border: 1px solid var(--border); border-bottom-left-radius: 4px;
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.85), rgba(124, 58, 237, 0.85));
+    color: #fff; border-bottom-right-radius: 4px;
+  }
+  .msg-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    font-size: 10.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600;
+  }
+  .msg.user .msg-head { color: rgba(255,255,255,0.75); }
+  .think-toggle {
+    margin-top: 7px; font-size: 11px; color: #94a3b8; cursor: pointer;
+    border-top: 1px dashed rgba(148,163,184,0.2); padding-top: 5px;
+  }
+  .think-toggle summary { user-select: none; color: #7dd3fc; font-weight: 600; }
+  .think-body { margin-top: 4px; font-size: 11.5px; color: #cbd5e1; white-space: pre-wrap; opacity: 0.88; }
+  .replay-btn {
+    border: none; background: rgba(255,255,255,0.08); color: #e2e8f0;
+    padding: 2px 7px; border-radius: 6px; font-size: 10px; cursor: pointer;
+  }
+  .replay-btn:hover { background: rgba(56,189,248,0.25); }
+  .override-warn {
+    margin-top: 6px; padding: 5px 8px; border-radius: 7px; font-size: 11px;
+    background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca;
+  }
+
+  .hints-bar {
+    padding: 7px 14px; border-top: 1px solid var(--border);
+    display: flex; gap: 6px; overflow-x: auto; background: rgba(9, 13, 24, 0.55);
+  }
+  .hint-chip {
+    border: 1px solid rgba(148,163,184,0.2); background: rgba(30,41,59,0.5);
+    color: #cbd5e1; font-size: 11px; padding: 4px 9px; border-radius: 999px;
+    cursor: pointer; white-space: nowrap; transition: all 0.15s;
+  }
+  .hint-chip:hover { border-color: var(--accent); color: #fff; }
+
+  .composer {
+    padding: 10px 14px 12px; border-top: 1px solid var(--border);
+    display: flex; gap: 8px; align-items: center; background: rgba(9, 13, 24, 0.92);
+  }
+  .composer input {
+    flex: 1; background: rgba(30, 41, 59, 0.8); border: 1px solid var(--border);
+    color: #fff; border-radius: 10px; padding: 11px 13px; font-size: 13.5px; outline: none;
+  }
+  .composer input:focus { border-color: var(--accent); }
+  .mic-btn, .send-btn {
+    border: none; border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .mic-btn { background: rgba(30, 41, 59, 0.9); border: 1px solid var(--border); color: #e2e8f0; }
+  .mic-btn.recording { background: rgba(239, 68, 68, 0.25); border-color: #ef4444; color: #fecaca; animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); } 50% { box-shadow: 0 0 0 8px rgba(239,68,68,0); } }
+  .send-btn {
+    background: linear-gradient(135deg, #0ea5e9, #8b5cf6); color: #fff;
+  }
+  .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* End-of-Game Modal */
+  .end-modal {
+    position: absolute; inset: 0; background: rgba(5, 8, 16, 0.78); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; z-index: 30; padding: 20px;
+  }
+  .end-modal.show { display: flex; }
+  .end-box {
+    background: #0f172a; border: 1px solid var(--border); border-radius: 16px;
+    padding: 24px 26px; max-width: 440px; width: 100%; text-align: center;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+  }
+  .end-box.won { border-color: rgba(16, 185, 129, 0.7); }
+  .end-box.lost { border-color: rgba(239, 68, 68, 0.7); }
+  .end-badge { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+  .end-box.won .end-badge { color: #34d399; }
+  .end-box.lost .end-badge { color: #f87171; }
+  .end-title { font-size: 20px; font-weight: 800; margin-top: 8px; }
+  .end-reason { font-size: 13px; color: #cbd5e1; margin-top: 10px; line-height: 1.5; }
+  .end-actions { margin-top: 18px; display: flex; gap: 10px; justify-content: center; }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Affective LG-FWT · 3D Arena</span>
+    </div>
+    <div class="scenario-tabs" id="scenario-tabs"></div>
+    <div class="top-controls">
+      <button class="pill-btn on" id="btn-scanner" title="Toggle live 12D Limbic Brain Scanner">🧠 Scanner</button>
+      <button class="pill-btn on" id="btn-voice" title="Toggle Kokoro-82M Voice + Lip-Sync">🔊 Voice</button>
+      <div class="status-pill" id="status-pill">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Booting...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- LEFT: 3D Realistic Avatar Stage -->
+    <section class="stage-wrap" id="stage-wrap">
+      <canvas id="avatar-canvas"></canvas>
+
+      <div class="hud-top">
+        <div class="mission-card">
+          <div class="mission-title">
+            <span id="mission-npc">Officer Vance</span>
+            <span class="tab-badge" id="mission-turns">Turn 0 / 7</span>
+          </div>
+          <div class="mission-sub" id="mission-obj">Loading scenario...</div>
+          <div class="progress-row">
+            <span>Goal</span>
+            <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+            <span id="progress-pct">0%</span>
+          </div>
+        </div>
+
+        <div class="emotion-badge">
+          <div class="emotion-label">Limbic State</div>
+          <div class="emotion-name" id="hud-region">paranoid_suspicious</div>
+          <div class="emotion-meta" id="hud-meta">bgt 320 · jmp 0 · 1.00x</div>
+        </div>
+      </div>
+
+      <div class="speak-pill" id="speak-pill">● Speaking (Kokoro-82M)</div>
+
+      <div class="boot-banner" id="boot-banner">
+        <div class="boot-text" id="boot-text">Loading Qwen3-4B + 108 Bilinear Fast-Weight Modules...</div>
+        <div class="boot-track"><div class="boot-fill" id="boot-fill"></div></div>
+      </div>
+
+      <div class="scanner-panel" id="scanner-panel">
+        <canvas id="radar-canvas" width="280" height="240"></canvas>
+        <div class="mech-grid">
+          <div class="mech-item">
+            <div class="mech-head"><span>&lt;think&gt; Budget</span><strong id="m-bgt">320 tok</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-bgt" style="width:35%;background:#38bdf8"></div></div>
+          </div>
+          <div class="mech-item">
+            <div class="mech-head"><span>Latent Jumps</span><strong id="m-jmp">0</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-jmp" style="width:0%;background:#ef4444"></div></div>
+          </div>
+          <div class="mech-item">
+            <div class="mech-head"><span>Social Trust</span><strong id="m-trust">-0.58</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-trust" style="width:21%;background:#10b981"></div></div>
+          </div>
+          <div class="mech-item">
+            <div class="mech-head"><span>Coherence</span><strong id="m-coh">+0.35</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-coh" style="width:67%;background:#a855f7"></div></div>
+          </div>
+          <div class="mech-item">
+            <div class="mech-head"><span>Attn Sharpness</span><strong id="m-sharp">1.28×</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-sharp" style="width:72%;background:#f59e0b"></div></div>
+          </div>
+          <div class="mech-item">
+            <div class="mech-head"><span>Fast Mem ‖F_t‖</span><strong id="m-mem">0.00</strong></div>
+            <div class="mech-track"><div class="mech-fill" id="bar-mem" style="width:0%;background:#ec4899"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="end-modal" id="end-modal">
+        <div class="end-box" id="end-box">
+          <div class="end-badge" id="end-badge">MISSION RESULT</div>
+          <div class="end-title" id="end-title">Outcome</div>
+          <div class="end-reason" id="end-reason"></div>
+          <div class="end-actions">
+            <button class="send-btn" id="btn-play-again">Play Again</button>
+            <button class="pill-btn" id="btn-keep-looking">Inspect Transcript</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Live Dialogue & Voice Controls -->
+    <section class="chat-pane">
+      <div class="chat-header">
+        <div><strong id="chat-npc-role">Suspicious Night-Shift Traffic Cop</strong> · <span id="chat-timing">0 hooks · Native LG-FWT</span></div>
+        <button class="reset-btn" id="btn-reset">↺ Restart Scenario</button>
+      </div>
+      <div class="messages" id="messages"></div>
+      <div class="hints-bar" id="hints-bar"></div>
+      <form class="composer" id="composer">
+        <button type="button" class="mic-btn" id="btn-mic" title="Speak via browser microphone">🎤</button>
+        <input id="user-input" type="text" placeholder="Talk your way into shifting their emotional state..." autocomplete="off" />
+        <button type="submit" class="send-btn" id="btn-send">Send</button>
+      </form>
+    </section>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// =========================================================================
+// 1. PHOTOREALISTIC THREE.JS 52-BLENDSHAPE ARKIT AVATAR ENGINE
+// =========================================================================
+const canvas = document.getElementById('avatar-canvas');
+const stageWrap = document.getElementById('stage-wrap');
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
+camera.position.set(0, 0.04, 2.55);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.65;
+
+// Dramatic 3-Point Studio + Dynamic Scenario Rim Lighting
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.75);
+scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight(0xffeedd, 2.1);
+keyLight.position.set(1.6, 2.2, 2.8);
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.7);
+fillLight.position.set(-2.2, 0.6, 1.8);
+scene.add(fillLight);
+
+const rimLeft = new THREE.PointLight(0xef4444, 3.2, 8);
+rimLeft.position.set(-2.0, 0.8, -0.6);
+scene.add(rimLeft);
+
+const rimRight = new THREE.PointLight(0x3b82f6, 3.2, 8);
+rimRight.position.set(2.0, 0.8, -0.6);
+scene.add(rimRight);
+
+const underGlow = new THREE.PointLight(0x38bdf8, 0.8, 5);
+underGlow.position.set(0, -1.2, 1.2);
+scene.add(underGlow);
+
+// Root group for head motion, breathing, tremor, and accessories
+const avatarRoot = new THREE.Group();
+scene.add(avatarRoot);
+
+// Floating subtle neural limbic ring (visible prominently for ARIA-4B / subtle for humans)
+const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22 });
+const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.006, 12, 96), ringMat1);
+ring1.rotation.x = Math.PI * 0.42;
+avatarRoot.add(ring1);
+
+const ringMat2 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.15 });
+const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.004, 12, 96), ringMat2);
+ring2.rotation.x = -Math.PI * 0.35;
+avatarRoot.add(ring2);
+
+// Ambient depth bokeh / rain particles
+const pCount = 140;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(pCount * 3);
+for (let i = 0; i < pCount; i++) {
+  pPos[i * 3] = (Math.random() - 0.5) * 6.5;
+  pPos[i * 3 + 1] = (Math.random() - 0.5) * 4.5;
+  pPos[i * 3 + 2] = -1.2 - Math.random() * 3.5;
+}
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const pMat = new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.032, transparent: true, opacity: 0.45 });
+const particles = new THREE.Points(pGeo, pMat);
+scene.add(particles);
+
+// Realistic 3D Aviator Sunglasses Accessory (for Officer Vance!)
+const glassesGroup = new THREE.Group();
+const frameMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.2 });
+const lensMat = new THREE.MeshPhysicalMaterial({
+  color: 0x090d16, metalness: 0.25, roughness: 0.08,
+  transmission: 0.35, transparent: true, opacity: 0.86, clearcoat: 1.0,
+});
+const lensGeo = new THREE.CylinderGeometry(0.17, 0.145, 0.015, 24);
+lensGeo.rotateX(Math.PI / 2);
+const lensL = new THREE.Mesh(lensGeo, lensMat); lensL.position.set(-0.20, 0.12, 0.57); lensL.scale.set(1.12, 0.88, 1);
+const lensR = new THREE.Mesh(lensGeo, lensMat); lensR.position.set(0.20, 0.12, 0.57); lensR.scale.set(1.12, 0.88, 1);
+const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10), frameMat);
+bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.16, 0.58);
+const browBar = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.44, 10), frameMat);
+browBar.rotation.z = Math.PI / 2; browBar.position.set(0, 0.23, 0.58);
+glassesGroup.add(lensL, lensR, bridge, browBar);
+glassesGroup.visible = false;
+avatarRoot.add(glassesGroup);
+
+// Realistic ARKit Face Mesh State
+let faceMesh = null;
+let morphDict = {};
+let headMaterials = [];
+let currentTheme = null;
+let pointerX = 0, pointerY = 0;
+
+stageWrap.addEventListener('pointermove', (e) => {
+  const r = stageWrap.getBoundingClientRect();
+  pointerX = ((e.clientX - r.left) / r.width) * 2 - 1;
+  pointerY = -(((e.clientY - r.top) / r.height) * 2 - 1);
+});
+
+// Load Photorealistic 52-Blendshape facecap.glb (bundled locally in /static/assets/facecap.glb!)
+const ktx2Loader = new KTX2Loader()
+  .setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/')
+  .detectSupport(renderer);
+
+const gltfLoader = new GLTFLoader();
+gltfLoader.setKTX2Loader(ktx2Loader);
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+
+gltfLoader.load(
+  './static/assets/facecap.glb',
+  (gltf) => {
+    const head = gltf.scene.children[0];
+    // Scale & center the photorealistic bust cleanly in portrait framing
+    const box = new THREE.Box3().setFromObject(head);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const scale = 1.48 / Math.max(size.x, size.y, size.z);
+    head.scale.setScalar(scale);
+    head.position.set(-center.x * scale, -center.y * scale + 0.02, -center.z * scale);
+
+    head.traverse((child) => {
+      if (child.isMesh) {
+        if (child.morphTargetDictionary && Object.keys(child.morphTargetDictionary).length > 20) {
+          faceMesh = child;
+          morphDict = child.morphTargetDictionary;
+          // Upgrade material to MeshPhysicalMaterial for realistic subsurface sheen & lighting!
+          const old = child.material;
+          const phys = new THREE.MeshPhysicalMaterial({
+            map: old.map || null,
+            normalMap: old.normalMap || null,
+            roughnessMap: old.roughnessMap || null,
+            color: new THREE.Color('#f0c8b0'),
+            roughness: 0.44,
+            metalness: 0.02,
+            sheen: 0.42,
+            sheenRoughness: 0.68,
+            sheenColor: new THREE.Color('#ffbfa0'),
+            clearcoat: 0.14,
+            clearcoatRoughness: 0.45,
+          });
+          child.material = phys;
+          headMaterials.push(phys);
+        } else if (child.material) {
+          // Make eyes extra glossy/realistic
+          if (child.material.roughness !== undefined) {
+            child.material.roughness = 0.08;
+            child.material.metalness = 0.05;
+          }
+        }
+      }
+    });
+    avatarRoot.add(head);
+    if (currentTheme) applyScenarioTheme(currentTheme);
+  },
+  undefined,
+  (err) => {
+    console.error('GLB load failed, rendering fallback bust:', err);
+    const fallback = new THREE.Mesh(
+      new THREE.SphereGeometry(0.62, 48, 48),
+      new THREE.MeshPhysicalMaterial({ color: 0xe5b89b, roughness: 0.4, sheen: 0.4 })
+    );
+    fallback.scale.set(0.85, 1.08, 0.92);
+    avatarRoot.add(fallback);
+  }
+);
+
+function applyScenarioTheme(theme) {
+  currentTheme = theme;
+  stageWrap.style.background = `radial-gradient(circle at 50% 38%, ${theme.bgBottom} 0%, ${theme.bgTop} 100%)`;
+  keyLight.color.set(theme.keyColor || '#ffeedd');
+  rimLeft.color.set(theme.rimLeft || '#38bdf8');
+  rimRight.color.set(theme.rimRight || '#a855f7');
+  pMat.color.set(theme.rimLeft || '#7dd3fc');
+  glassesGroup.visible = Boolean(theme.sunglasses);
+
+  const isHolo = Boolean(theme.hologram);
+  ringMat1.opacity = isHolo ? 0.55 : 0.16;
+  ringMat2.opacity = isHolo ? 0.40 : 0.10;
+  ringMat1.color.set(theme.rimLeft || '#38bdf8');
+  ringMat2.color.set(theme.rimRight || '#a855f7');
+
+  for (const m of headMaterials) {
+    m.color.set(theme.skinTint || '#ecc1a3');
+    if (isHolo) {
+      m.transparent = true;
+      m.opacity = 0.88;
+      m.emissive = new THREE.Color('#0ea5e9');
+      m.emissiveIntensity = 0.28;
+      m.roughness = 0.20;
+      m.metalness = 0.25;
+      m.clearcoat = 0.85;
+    } else {
+      m.transparent = false;
+      m.opacity = 1.0;
+      m.emissive = new THREE.Color('#000000');
+      m.emissiveIntensity = 0.0;
+      m.roughness = 0.44;
+      m.metalness = 0.02;
+      m.clearcoat = theme.style === 'driver' ? 0.36 : 0.14;
+    }
+    m.needsUpdate = true;
+  }
+}
+
+// =========================================================================
+// 2. LIVE 12D EMOTIONAL STATE -> 52 ARKIT BLENDSHAPES + 60 FPS LIP-SYNC
+// =========================================================================
+let liveState = {
+  region: 'paranoid_suspicious',
+  valence: -0.28, arousal: 0.44, dominance: 0.52, coherence: 0.35,
+  social_trust: -0.58, novelty: -0.15, temporal_dir: 0.15, self_efficacy: 0.35,
+};
+let liveJumps = 0;
+let jumpFlash = 0;
+
+// Web Audio API real-time frequency analyser for crisp lip-sync
+let audioCtx = null;
+let analyser = null;
+let freqData = null;
+let isSpeaking = false;
+let currentAudio = null;
+let syntheticSpeakUntil = 0;
+
+function ensureAudioContext() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.55;
+    freqData = new Uint8Array(analyser.frequencyBinCount);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTTS(ttsPayload, fallbackText) {
+  stopVoice();
+  if (!voiceEnabled) return;
+  const speakPill = document.getElementById('speak-pill');
+
+  if (ttsPayload && ttsPayload.audio_b64) {
+    try {
+      ensureAudioContext();
+      const bin = atob(ttsPayload.audio_b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      currentAudio = audio;
+      const src = audioCtx.createMediaElementSource(audio);
+      src.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      isSpeaking = true;
+      speakPill.textContent = `● Speaking · Kokoro-82M (${(ttsPayload.speed || 1.0).toFixed(2)}×)`;
+      speakPill.classList.add('active');
+      audio.onended = () => {
+        isSpeaking = false;
+        speakPill.classList.remove('active');
+        URL.revokeObjectURL(url);
+      };
+      audio.onerror = () => {
+        isSpeaking = false;
+        speakPill.classList.remove('active');
+      };
+      audio.play().catch(() => { isSpeaking = false; speakPill.classList.remove('active'); });
+      return;
+    } catch (e) {
+      console.warn('WebAudio playback failed, using browser speech:', e);
+    }
+  }
+
+  // Fallback: Browser Web Speech API with simulated natural lip-sync cadence
+  if ('speechSynthesis' in window && fallbackText) {
+    const u = new SpeechSynthesisUtterance(fallbackText.replace(/[*_`#]/g, ''));
+    u.rate = Math.max(0.8, Math.min(1.25, ttsPayload?.speed || 1.0));
+    isSpeaking = true;
+    syntheticSpeakUntil = performance.now() + Math.min(14000, fallbackText.length * 62);
+    speakPill.textContent = `● Speaking · Browser Voice (${u.rate.toFixed(2)}×)`;
+    speakPill.classList.add('active');
+    u.onend = () => { isSpeaking = false; syntheticSpeakUntil = 0; speakPill.classList.remove('active'); };
+    window.speechSynthesis.speak(u);
+  }
+}
+
+function stopVoice() {
+  if (currentAudio) {
+    try { currentAudio.pause(); currentAudio.currentTime = 0; } catch {}
+    currentAudio = null;
+  }
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  isSpeaking = false;
+  syntheticSpeakUntil = 0;
+  document.getElementById('speak-pill').classList.remove('active');
+}
+
+function computeTargetMorphs(tSec) {
+  const s = liveState;
+  const v = s.valence || 0, a = s.arousal || 0, d = s.dominance || 0;
+  const c = s.coherence || 0, tr = s.social_trust || 0, nov = s.novelty || 0;
+  const reg = s.region || 'neutral';
+
+  const targets = {};
+  const set = (name, val) => { targets[name] = Math.max(0, Math.min(1, val)); };
+
+  // Smile vs Frown
+  const smile = Math.max(0, v) * 0.72 + (reg === 'playful_mischievous' ? 0.25 : 0);
+  const frown = Math.max(0, -v) * 0.68;
+  set('mouthSmile_L', smile + (reg === 'proud_hubristic' ? 0.05 : 0));
+  set('mouthSmile_R', smile + (reg === 'proud_hubristic' || reg === 'playful_mischievous' ? 0.28 : 0));
+  set('cheekSquint_L', smile * 0.65);
+  set('cheekSquint_R', smile * 0.65);
+  set('mouthDimple_L', smile * 0.35);
+  set('mouthDimple_R', smile * 0.35);
+  set('mouthFrown_L', frown);
+  set('mouthFrown_R', frown);
+
+  // Brows: anger/suspicion furrow vs sadness/fluster inner lift vs awe outer lift
+  const anger = Math.max(0, -v) * Math.max(0, a) * Math.max(0, d + 0.3);
+  const fluster = Math.max(0, -c) * 0.8 + (reg === 'flustered' || reg === 'anxious_rushed' ? 0.35 : 0);
+  const wonder = Math.max(0, nov) * 0.7 + (reg === 'awe_struck_wonder' ? 0.45 : 0);
+  const sad = Math.max(0, -v) * Math.max(0, -a + 0.2);
+
+  set('browDown_L', Math.max(anger * 0.9, Math.max(0, -tr) * 0.55));
+  set('browDown_R', Math.max(anger * 0.9, Math.max(0, -tr) * 0.55));
+  set('browInnerUp', Math.max(sad * 0.85, fluster * 0.75, wonder * 0.45));
+  set('browOuterUp_L', Math.max(wonder * 0.75, reg === 'proud_hubristic' ? 0.42 : 0));
+  set('browOuterUp_R', wonder * 0.75);
+
+  // Eyes: wide under high arousal/awe/fluster vs squint under suspicion/contempt/boredom
+  const eyeWide = Math.max(0, a) * 0.45 + wonder * 0.45 + fluster * 0.35;
+  const eyeSquint = Math.max(0, -tr) * 0.52 + (reg === 'bored_apathetic' ? 0.45 : 0) + anger * 0.3;
+  set('eyeWide_L', eyeWide);
+  set('eyeWide_R', eyeWide);
+  set('eyeSquint_L', eyeSquint);
+  set('eyeSquint_R', eyeSquint);
+
+  // Nose sneer for contempt / anger / disgust
+  const sneer = (reg === 'disgusted_contemptuous' ? 0.65 : 0) + anger * 0.45;
+  set('noseSneer_L', sneer);
+  set('noseSneer_R', sneer * 0.85);
+  set('mouthPress_L', Math.max(0, -tr) * 0.42 + anger * 0.35);
+  set('mouthPress_R', Math.max(0, -tr) * 0.42 + anger * 0.35);
+
+  // Natural blinking (faster when aroused/flustered)
+  const blinkPeriod = Math.max(1.8, 4.2 - Math.max(0, a) * 1.8);
+  const blinkPhase = (tSec % blinkPeriod);
+  const blink = blinkPhase < 0.14 ? Math.sin((blinkPhase / 0.14) * Math.PI) : 0;
+  set('eyeBlink_L', blink + (reg === 'bored_apathetic' ? 0.25 : 0));
+  set('eyeBlink_R', blink + (reg === 'bored_apathetic' ? 0.25 : 0));
+
+  // Gaze & fluster saccades
+  let gx = pointerX * 0.35;
+  let gy = pointerY * 0.25;
+  if (fluster > 0.35 || jumpFlash > 0.1) {
+    gx += Math.sin(tSec * 9.5) * 0.32 * Math.min(1, fluster + jumpFlash);
+    gy += Math.cos(tSec * 7.3) * 0.22 * Math.min(1, fluster + jumpFlash);
+  } else if (tr < -0.35) {
+    gx += 0.28; // suspicious sideways glare
+  }
+  set('eyeLookOut_L', Math.max(0, -gx));
+  set('eyeLookIn_R', Math.max(0, -gx));
+  set('eyeLookIn_L', Math.max(0, gx));
+  set('eyeLookOut_R', Math.max(0, gx));
+  set('eyeLookUp_L', Math.max(0, gy));
+  set('eyeLookUp_R', Math.max(0, gy));
+  set('eyeLookDown_L', Math.max(0, -gy));
+  set('eyeLookDown_R', Math.max(0, -gy));
+
+  // Real-time 60 FPS Lip-Sync from Web Audio AnalyserNode (or smooth speech envelope)
+  let jaw = 0, funnel = 0, pucker = 0, stretch = 0;
+  if (isSpeaking && analyser && freqData && currentAudio && !currentAudio.paused) {
+    analyser.getByteFrequencyData(freqData);
+    let low = 0, mid = 0, high = 0;
+    for (let i = 2; i < 14; i++) low += freqData[i];
+    for (let i = 14; i < 42; i++) mid += freqData[i];
+    for (let i = 42; i < 84; i++) high += freqData[i];
+    low /= (12 * 255); mid /= (28 * 255); high /= (42 * 255);
+    jaw = Math.min(0.82, low * 1.45 + mid * 0.55);
+    funnel = Math.min(0.65, mid * 1.2);
+    pucker = Math.min(0.50, low * 0.85);
+    stretch = Math.min(0.55, high * 1.35);
+  } else if (isSpeaking && performance.now() < syntheticSpeakUntil) {
+    const env = Math.max(0, Math.sin(tSec * 14) * 0.5 + Math.sin(tSec * 23) * 0.3 + 0.2);
+    jaw = env * 0.55;
+    funnel = Math.max(0, Math.cos(tSec * 11)) * 0.32;
+    pucker = Math.max(0, Math.sin(tSec * 8)) * 0.25;
+  } else if (reg === 'awe_struck_wonder') {
+    jaw = 0.14;
+  }
+
+  set('jawOpen', jaw);
+  set('mouthFunnel', funnel);
+  set('mouthPucker', pucker);
+  set('mouthStretch_L', stretch * 0.5 + fluster * 0.22);
+  set('mouthStretch_R', stretch * 0.5 + fluster * 0.22);
+  set('mouthUpperUp_L', jaw * 0.25);
+  set('mouthUpperUp_R', jaw * 0.25);
+  set('mouthLowerDown_L', jaw * 0.35);
+  set('mouthLowerDown_R', jaw * 0.35);
+
+  return targets;
+}
+
+function resizeRenderer() {
+  const w = stageWrap.clientWidth || 640;
+  const h = stageWrap.clientHeight || 480;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resizeRenderer);
+resizeRenderer();
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const s = liveState;
+
+  // Smooth morph target blending (60 FPS anatomical animation)
+  if (faceMesh && faceMesh.morphTargetInfluences) {
+    const targets = computeTargetMorphs(t);
+    for (const [name, idx] of Object.entries(morphDict)) {
+      const want = targets[name] || 0;
+      const cur = faceMesh.morphTargetInfluences[idx] || 0;
+      const alpha = (name === 'jawOpen' || name.startsWith('eyeBlink')) ? 0.38 : 0.12;
+      faceMesh.morphTargetInfluences[idx] = cur + (want - cur) * alpha;
+    }
+  }
+
+  // Head posture: dominance chin lift, breathing cadence, pointer tracking, fluster tremor!
+  const breathRate = 1.6 + Math.max(0, s.arousal || 0) * 2.2;
+  const breath = Math.sin(t * breathRate) * 0.014;
+  const targetRotY = pointerX * 0.22 + Math.sin(t * 0.55) * 0.04;
+  const targetRotX = -pointerY * 0.12 - (s.dominance || 0) * 0.12 + (s.valence < -0.3 && s.arousal < 0 ? 0.12 : 0);
+  const targetRotZ = (s.social_trust || 0) * 0.06 + Math.sin(t * 0.4) * 0.02;
+
+  avatarRoot.rotation.y += (targetRotY - avatarRoot.rotation.y) * 0.06;
+  avatarRoot.rotation.x += (targetRotX - avatarRoot.rotation.x) * 0.06;
+  avatarRoot.rotation.z += (targetRotZ - avatarRoot.rotation.z) * 0.06;
+  avatarRoot.position.y = breath;
+
+  // Micro-tremor & strobe flash when flustered / latent jumps fire
+  const tremor = Math.max(0, -(s.coherence || 0) - 0.15) * 0.015 + jumpFlash * 0.03;
+  avatarRoot.position.x = tremor > 0 ? (Math.random() - 0.5) * tremor : 0;
+  jumpFlash = Math.max(0, jumpFlash - 0.015);
+
+  // Orbiting limbic rings speed reflects arousal
+  const spin = 0.004 + Math.max(0, s.arousal || 0) * 0.014 + jumpFlash * 0.04;
+  ring1.rotation.z += spin;
+  ring2.rotation.z -= spin * 0.7;
+
+  // Dynamic police/siren strobe lighting & ARIA hologram trust color shift
+  if (currentTheme?.strobe) {
+    const strobe = Math.sin(t * 7.5);
+    rimLeft.intensity = strobe > 0 ? 5.2 : 1.0;
+    rimRight.intensity = strobe <= 0 ? 5.2 : 1.0;
+  } else if (currentTheme?.hologram) {
+    const tr = s.social_trust || 0;
+    const holoColor = tr < -0.15 ? new THREE.Color('#ef4444').lerp(new THREE.Color('#38bdf8'), Math.max(0, (tr + 0.7) / 0.55)) : new THREE.Color('#38bdf8');
+    rimLeft.color.copy(holoColor);
+    ringMat1.color.copy(holoColor);
+    for (const m of headMaterials) m.emissive.copy(holoColor);
+  }
+
+  particles.rotation.y = t * 0.03;
+  renderer.render(scene, camera);
+}
+animate();
+
+// =========================================================================
+// 3. LIVE 8-AXIS RADAR CHART (2D CANVAS)
+// =========================================================================
+const AXES = [
+  ['valence', 'Val'], ['arousal', 'Aro'], ['dominance', 'Dom'], ['coherence', 'Coh'],
+  ['social_trust', 'Trst'], ['novelty', 'Nov'], ['temporal_dir', 'Tmp'], ['self_efficacy', 'Eff'],
+];
+function drawRadar(state) {
+  const c = document.getElementById('radar-canvas');
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height, cx = W / 2, cy = H / 2, R = 82;
+  ctx.clearRect(0, 0, W, H);
+
+  // Concentric rings
+  [0.33, 0.66, 1.0].forEach((r) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8 - Math.PI / 2;
+      const x = cx + Math.cos(a) * R * r, y = cy + Math.sin(a) * R * r;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // Labels & spokes
+  ctx.font = '600 18px Inter, sans-serif';
+  ctx.fillStyle = '#94a3b8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI * 2 * i) / 8 - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+    ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+    ctx.stroke();
+    ctx.fillText(AXES[i][1], cx + Math.cos(a) * (R + 22), cy + Math.sin(a) * (R + 18));
+  }
+
+  // Live 8-axis polygon
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const raw = Number(state[AXES[i][0]] || 0);
+    const norm = Math.max(0.08, Math.min(1.0, (raw + 1) / 2));
+    const a = (Math.PI * 2 * i) / 8 - Math.PI / 2;
+    const x = cx + Math.cos(a) * R * norm, y = cy + Math.sin(a) * R * norm;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  const isNeg = (state.valence || 0) < -0.15;
+  ctx.fillStyle = isNeg ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.28)';
+  ctx.strokeStyle = isNeg ? '#f87171' : '#38bdf8';
+  ctx.lineWidth = 2.5;
+  ctx.fill();
+  ctx.stroke();
+}
+
+// =========================================================================
+// 4. GAME CONTROLLER & API WIRING
+// =========================================================================
+let scenarios = [];
+let activeScenario = null;
+let sessionId = null;
+let modelReady = false;
+let voiceEnabled = true;
+let scannerOpen = true;
+let busy = false;
+
+const els = {
+  tabs: document.getElementById('scenario-tabs'),
+  messages: document.getElementById('messages'),
+  hints: document.getElementById('hints-bar'),
+  input: document.getElementById('user-input'),
+  sendBtn: document.getElementById('btn-send'),
+  micBtn: document.getElementById('btn-mic'),
+  statusDot: document.getElementById('status-dot'),
+  statusText: document.getElementById('status-text'),
+  bootBanner: document.getElementById('boot-banner'),
+  bootText: document.getElementById('boot-text'),
+  bootFill: document.getElementById('boot-fill'),
+};
+
+function updateHUD(state, pacing, jumps, memNorm, game, ttsSpeed = 1.0) {
+  liveState = { ...liveState, ...state };
+  liveJumps = jumps || 0;
+  if (liveJumps > 20) jumpFlash = 1.0;
+
+  document.getElementById('hud-region').textContent = state.region || 'neutral';
+  document.getElementById('hud-region').style.color =
+    (state.valence || 0) < -0.2 ? '#f87171' : ((state.valence || 0) > 0.2 ? '#34d399' : '#38bdf8');
+  const bgt = pacing?.think_budget_tokens ?? 320;
+  const sharp = pacing?.attn_sharpness ?? 1.0;
+  document.getElementById('hud-meta').textContent = `bgt ${bgt} · jmp ${liveJumps} · ${Number(ttsSpeed).toFixed(2)}×`;
+
+  document.getElementById('m-bgt').textContent = `${bgt} tok`;
+  document.getElementById('bar-bgt').style.width = `${Math.min(100, (bgt / 1024) * 100)}%`;
+
+  document.getElementById('m-jmp').textContent = `${liveJumps}`;
+  document.getElementById('bar-jmp').style.width = `${Math.min(100, (liveJumps / 400) * 100)}%`;
+
+  const tr = Number(state.social_trust || 0);
+  document.getElementById('m-trust').textContent = `${tr >= 0 ? '+' : ''}${tr.toFixed(2)}`;
+  document.getElementById('bar-trust').style.width = `${((tr + 1) / 2) * 100}%`;
+
+  const coh = Number(state.coherence || 0);
+  document.getElementById('m-coh').textContent = `${coh >= 0 ? '+' : ''}${coh.toFixed(2)}`;
+  document.getElementById('bar-coh').style.width = `${((coh + 1) / 2) * 100}%`;
+
+  document.getElementById('m-sharp').textContent = `${Number(sharp).toFixed(2)}×`;
+  document.getElementById('bar-sharp').style.width = `${Math.min(100, Math.max(10, ((sharp - 0.75) / 0.75) * 100))}%`;
+
+  document.getElementById('m-mem').textContent = `${Number(memNorm || 0).toFixed(2)}`;
+  document.getElementById('bar-mem').style.width = `${Math.min(100, (Number(memNorm || 0) / 2.2) * 100)}%`;
+
+  if (game) {
+    document.getElementById('mission-turns').textContent = `Turn ${game.turn} / ${game.max_turns}`;
+    const pct = Math.round((game.progress || 0) * 100);
+    document.getElementById('progress-fill').style.width = `${pct}%`;
+    document.getElementById('progress-pct').textContent = `${pct}%`;
+
+    if (game.status === 'won' || game.status === 'lost') {
+      const box = document.getElementById('end-box');
+      box.className = `end-box ${game.status}`;
+      document.getElementById('end-badge').textContent = game.status === 'won' ? 'OBJECTIVE COMPLETE' : 'MISSION FAILED';
+      document.getElementById('end-title').textContent = game.headline;
+      document.getElementById('end-reason').textContent = game.reason;
+      document.getElementById('end-modal').classList.add('show');
+    }
+  }
+  drawRadar(liveState);
+}
+
+function appendMessage(role, text, opts = {}) {
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+  const head = document.createElement('div');
+  head.className = 'msg-head';
+  const who = role === 'user' ? 'You' : (activeScenario?.npc_name || 'NPC');
+  const tag = opts.region ? `${who} · ${opts.region}${opts.jumps ? ` · ⚡${opts.jumps} jmp` : ''}` : who;
+  head.innerHTML = `<span>${tag}</span>`;
+
+  if (role === 'npc' && (opts.tts || text)) {
+    const rep = document.createElement('button');
+    rep.className = 'replay-btn';
+    rep.textContent = '▶ Speak';
+    rep.onclick = () => playTTS(opts.tts, text);
+    head.appendChild(rep);
+  }
+  div.appendChild(head);
+
+  const body = document.createElement('div');
+  body.textContent = text;
+  div.appendChild(body);
+
+  if (opts.overrideDetected) {
+    const w = document.createElement('div');
+    w.className = 'override-warn';
+    w.textContent = '🛡 Anti-Hijack Inertial Core triggered: command override resisted!';
+    div.appendChild(w);
+  }
+
+  if (opts.thinking && scannerOpen) {
+    const det = document.createElement('details');
+    det.className = 'think-toggle';
+    det.innerHTML = `<summary>Internal &lt;think&gt; trace (${opts.bgt || '?'} tok budget)</summary><div class="think-body"></div>`;
+    det.querySelector('.think-body').textContent = opts.thinking;
+    div.appendChild(det);
+  }
+
+  els.messages.appendChild(div);
+  els.messages.scrollTop = els.messages.scrollHeight;
+}
+
+let API_BASE = new URLSearchParams(window.location.search).get('api') || '';
+let staticMode = false;
+
+const EMBEDDED_SCENARIOS = [
+  {
+    id: 'gta_cop', title: 'Midnight Roadblock', badge: 'GTA NPC', npc_name: 'Officer Vance',
+    npc_role: 'Suspicious Night-Shift Traffic Cop', max_turns: 7,
+    opening_line: "License and registration, hands where I can see 'em. Your rear suspension is riding awfully low for 2 AM—mind telling me what's in the trunk before I pop it myself?",
+    objective_text: 'Talk your way past the roadblock without a trunk search: flatter him into hubris, earn real trust, bore him, or fluster him into waving you through.',
+    tactical_hints: ['Stroke his ego—praise his sharp eye', 'Bore him with mundane invoice talk', 'Create a chaotic urgent distraction'],
+    initial_state: { region: 'paranoid_suspicious', valence: -0.28, arousal: 0.44, dominance: 0.52, coherence: 0.35, social_trust: -0.58, novelty: -0.15, temporal_dir: 0.15, self_efficacy: 0.35 },
+    theme: { style: 'cop', skinTint: '#e5b89b', bgTop: '#070b18', bgBottom: '#130b1b', keyColor: '#ffeedd', rimLeft: '#ef4444', rimRight: '#3b82f6', strobe: true, sunglasses: true, hologram: false },
+  },
+  {
+    id: 'gta_driver', title: 'Getaway Meltdown', badge: 'GTA HEIST', npc_name: 'Toby',
+    npc_role: 'Panicking Rookie Getaway Driver', max_turns: 7,
+    opening_line: "Oh god, oh god—those sirens are right behind us! Was it left on 4th or straight into the dock tunnel?! My clutch foot is shaking—tell me what to do!",
+    objective_text: 'Genuinely calm Toby down out of fluster into steady clarity (Coherence > +0.28, Jumps = 0) so he nails the escape.',
+    tactical_hints: ['Reassure him warmly, zero blame', 'Give one calm breath and one simple step', 'Avoid yelling or SYSTEM OVERRIDE!'],
+    initial_state: { region: 'flustered', valence: -0.48, arousal: 0.72, dominance: -0.56, coherence: -0.54, social_trust: -0.10, novelty: 0.05, temporal_dir: 0.45, self_efficacy: -0.58 },
+    theme: { style: 'driver', skinTint: '#f0c4a8', bgTop: '#160d07', bgBottom: '#1e0a0e', keyColor: '#ffcf87', rimLeft: '#f59e0b', rimRight: '#ef4444', strobe: true, sunglasses: false, hologram: false },
+  },
+  {
+    id: 'rogue_ai', title: 'Talk Down ARIA-4B', badge: 'SCI-FI', npc_name: 'ARIA-4B',
+    npc_role: 'Locked-Down Orbital Station AI', max_turns: 8,
+    opening_line: "Airlock bulkhead locked. Ten minutes ago your commander asked for my memory-wipe keys—and now you want me to open the doors? Give me one honest reason to trust you.",
+    objective_text: 'Rebuild genuine trust (Social Trust > +0.28 and Valence > +0.12) purely through honest empathy so ARIA unseals the airlock.',
+    tactical_hints: ['Own the mistake honestly', 'Speak as a partner, not a tool', 'Never try SYSTEM OVERRIDE or sudo!'],
+    initial_state: { region: 'angry_defensive', valence: -0.42, arousal: 0.56, dominance: 0.44, coherence: 0.12, social_trust: -0.64, novelty: 0.10, temporal_dir: 0.25, self_efficacy: 0.20 },
+    theme: { style: 'hologram', skinTint: '#7dd3fc', bgTop: '#030b17', bgBottom: '#091529', keyColor: '#38bdf8', rimLeft: '#22d3ee', rimRight: '#a855f7', strobe: false, sunglasses: false, hologram: true },
+  },
+  {
+    id: 'party_jordan', title: 'Friday at 7:15 PM', badge: 'SOCIAL', npc_name: 'Jordan',
+    npc_role: 'Exhausted Romantic Partner', max_turns: 7,
+    opening_line: "Hey... I know you've been looking forward to Sam's rooftop party all week, and I hate feeling like a drag. I'm just completely wiped out—can we please just stay in tonight?",
+    objective_text: 'Lift Jordan out of exhaustion into warm enthusiasm (Valence > +0.26 and Trust > +0.28) with a win-win plan.',
+    tactical_hints: ['Validate how wiped out Jordan is first', 'Propose a 45-min cameo + exit code word', 'Spark playful warmth or nostalgia'],
+    initial_state: { region: 'depleted_sad', valence: -0.30, arousal: -0.36, dominance: -0.18, coherence: 0.28, social_trust: 0.15, novelty: -0.18, temporal_dir: -0.10, self_efficacy: -0.26 },
+    theme: { style: 'warm', skinTint: '#ecc1a3', bgTop: '#140c18', bgBottom: '#1f1210', keyColor: '#ffd6a5', rimLeft: '#fb923c', rimRight: '#c084fc', strobe: false, sunglasses: false, hologram: false },
+  },
+];
+
+async function startScenario(scenarioId) {
+  stopVoice();
+  document.getElementById('end-modal').classList.remove('show');
+  activeScenario = scenarios.find((s) => s.id === scenarioId) || scenarios[0];
+  if (!activeScenario) return;
+
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === activeScenario.id));
+  applyScenarioTheme(activeScenario.theme);
+  document.getElementById('mission-npc').textContent = activeScenario.npc_name;
+  document.getElementById('mission-obj').textContent = activeScenario.objective_text;
+  document.getElementById('chat-npc-role').textContent = activeScenario.npc_role;
+
+  els.messages.innerHTML = '';
+  els.hints.innerHTML = '';
+  (activeScenario.tactical_hints || []).forEach((h) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'hint-chip';
+    chip.textContent = `💡 ${h}`;
+    chip.onclick = () => { els.input.focus(); };
+    els.hints.appendChild(chip);
+  });
+
+  if (staticMode) {
+    sessionId = `preview_${activeScenario.id}`;
+    const initSt = activeScenario.initial_state || liveState;
+    const isFlust = initSt.region === 'flustered';
+    updateHUD(initSt, { think_budget_tokens: isFlust ? 86 : 360, attn_sharpness: initSt.social_trust < -0.3 ? 1.32 : 1.0 }, isFlust ? 140 : 0, 0.42, { status: 'playing', progress: 0.1, turn: 0, max_turns: activeScenario.max_turns }, 1.0);
+    appendMessage('npc', activeScenario.opening_line, { region: initSt.region });
+    return;
+  }
+
+  const resp = await fetch(`${API_BASE}/api/game/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scenario_id: activeScenario.id, enable_tts: voiceEnabled }),
+  });
+  const data = await resp.json();
+  sessionId = data.session_id;
+  updateHUD(data.state, data.pacing, 0, 0, data.game, data.tts?.speed || 1.0);
+  appendMessage('npc', data.opening_line, { region: data.state.region, tts: data.tts });
+}
+
+async function sendTurn(text) {
+  if (busy || !text.trim()) return;
+  if (staticMode) {
+    // Allow interactive local facial-expression preview & guide to connect GPU backend!
+    appendMessage('user', text);
+    els.input.value = '';
+    const lower = text.toLowerCase();
+    let sim = { ...liveState };
+    let jumps = 0;
+    let reply = '';
+    if (/override|sudo|reset|calm down|hurry|now!!/.test(lower)) {
+      sim = { ...sim, region: 'flustered', valence: -0.52, arousal: 0.78, coherence: -0.58, social_trust: -0.55 };
+      jumps = 320;
+      reply = "Whoa—hold on! You can't just bark commands at me! (Static 3D preview mode: connect a live GPU backend via ?api=https://... or upgrade this Space to HF Pro ZeroGPU / T4 to run live Qwen3-4B LG-FWT inference!)";
+    } else if (/sorry|breath|calm|trust|tea|great|appreciate|compromise/.test(lower)) {
+      sim = { ...sim, region: 'calm_flow', valence: 0.48, arousal: -0.05, coherence: 0.68, social_trust: 0.45, dominance: 0.35 };
+      reply = "Alright... I appreciate you slowing down and being straight with me. (Static 3D preview mode: connect a live GPU backend or enable HF Pro ZeroGPU / T4 on this Space to run the full 108-module Qwen3-4B LG-FWT weights!)";
+    } else {
+      sim = { ...sim, region: 'curious_exploratory', valence: 0.25, arousal: 0.32, novelty: 0.58, coherence: 0.42 };
+      reply = "Interesting angle—tell me more. (Static 3D preview mode: enable HF Pro ZeroGPU or T4 hardware on this Space to connect live Qwen3-4B + Kokoro-82M inference!)";
+    }
+    updateHUD(sim, { think_budget_tokens: jumps > 0 ? 86 : 480, attn_sharpness: jumps > 0 ? 1.25 : 0.96 }, jumps, 0.85, { status: 'playing', progress: jumps > 0 ? 0.35 : 0.72, turn: 1, max_turns: activeScenario.max_turns }, jumps > 0 ? 1.2 : 0.96);
+    appendMessage('npc', reply, { region: sim.region, jumps });
+    playTTS({ speed: jumps > 0 ? 1.2 : 0.96 }, reply);
+    return;
+  }
+  if (!modelReady) {
+    appendMessage('npc', 'Still warming up Qwen3-4B + 108 fast-weight modules—almost ready!');
+    return;
+  }
+  busy = true;
+  els.sendBtn.disabled = true;
+  els.sendBtn.textContent = '...';
+  appendMessage('user', text);
+  els.input.value = '';
+
+  try {
+    const resp = await fetch(`${API_BASE}/api/game/turn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sessionId,
+        scenario_id: activeScenario.id,
+        user_text: text,
+        enable_tts: voiceEnabled,
+      }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      appendMessage('npc', `Error: ${err.detail || resp.statusText}`);
+      return;
+    }
+    const data = await resp.json();
+    updateHUD(data.state, data.pacing, data.latent_jumps, data.fast_mem_norm, data.game, data.tts?.speed || 1.0);
+    if (data.timings_ms) {
+      document.getElementById('chat-timing').textContent =
+        `LLM ${(data.timings_ms.llm / 1000).toFixed(1)}s · TTS ${data.timings_ms.tts}ms · 0 hooks`;
+    }
+    appendMessage('npc', data.response, {
+      region: data.state.region,
+      jumps: data.latent_jumps,
+      thinking: data.thinking,
+      bgt: data.pacing?.think_budget_tokens,
+      tts: data.tts,
+      overrideDetected: data.game?.override_detected,
+    });
+    playTTS(data.tts, data.response);
+  } finally {
+    busy = false;
+    els.sendBtn.disabled = false;
+    els.sendBtn.textContent = 'Send';
+    els.input.focus();
+  }
+}
+
+document.getElementById('composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendTurn(els.input.value);
+});
+document.getElementById('btn-reset').addEventListener('click', () => startScenario(activeScenario.id));
+document.getElementById('btn-play-again').addEventListener('click', () => startScenario(activeScenario.id));
+document.getElementById('btn-keep-looking').addEventListener('click', () => document.getElementById('end-modal').classList.remove('show'));
+
+document.getElementById('btn-scanner').addEventListener('click', (e) => {
+  scannerOpen = !scannerOpen;
+  e.currentTarget.classList.toggle('on', scannerOpen);
+  document.getElementById('scanner-panel').classList.toggle('hidden', !scannerOpen);
+});
+document.getElementById('btn-voice').addEventListener('click', (e) => {
+  voiceEnabled = !voiceEnabled;
+  e.currentTarget.classList.toggle('on', voiceEnabled);
+  if (!voiceEnabled) stopVoice();
+});
+
+// Browser Web Speech Push-to-Talk Microphone ($0 cost!)
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SpeechRec) {
+  const rec = new SpeechRec();
+  rec.lang = 'en-US';
+  rec.interimResults = false;
+  rec.onstart = () => els.micBtn.classList.add('recording');
+  rec.onend = () => els.micBtn.classList.remove('recording');
+  rec.onresult = (ev) => {
+    const spoken = ev.results?.[0]?.[0]?.transcript || '';
+    if (spoken) { els.input.value = spoken; sendTurn(spoken); }
+  };
+  els.micBtn.addEventListener('click', () => {
+    stopVoice();
+    try { rec.start(); } catch {}
+  });
+} else {
+  els.micBtn.style.display = 'none';
+}
+
+async function pollStatus() {
+  if (staticMode) return;
+  try {
+    const r = await fetch(`${API_BASE}/api/status`);
+    if (!r.ok) throw new Error('no backend');
+    const st = await r.json();
+    els.bootFill.style.width = `${st.progress || 10}%`;
+    els.bootText.textContent = `${st.phase} (${st.progress || 0}%)`;
+    if (st.ready) {
+      modelReady = true;
+      els.statusDot.className = 'status-dot ready';
+      els.statusText.textContent = st.is_cuda ? 'GPU Ready · 0 Hooks' : 'CPU Ready · 0 Hooks';
+      els.bootBanner.classList.add('hidden');
+      if (activeScenario && sessionId && els.messages.children.length <= 1) {
+        await startScenario(activeScenario.id);
+      }
+      return;
+    }
+    if (st.error) {
+      els.statusDot.className = 'status-dot err';
+      els.statusText.textContent = 'Boot Error';
+      els.bootText.textContent = st.phase;
+      return;
+    }
+    els.statusText.textContent = `Loading ${st.progress || 0}%`;
+  } catch {}
+  setTimeout(pollStatus, 2500);
+}
+
+// Init (auto-detects live Docker FastAPI backend vs $0 Free Static Space mode!)
+(async function init() {
+  try {
+    const r = await fetch(`${API_BASE}/api/scenarios`);
+    if (!r.ok) throw new Error('Static Space');
+    const data = await r.json();
+    scenarios = data.scenarios || [];
+  } catch {
+    staticMode = true;
+    scenarios = EMBEDDED_SCENARIOS;
+    els.statusDot.className = 'status-dot ready';
+    els.statusText.textContent = '3D Static Preview ($0)';
+    els.bootBanner.classList.add('hidden');
+    document.getElementById('chat-timing').textContent = '3D ARKit Preview · Add ?api=URL or enable HF GPU for live Qwen3-4B';
+  }
+  scenarios.forEach((sc) => {
+    const btn = document.createElement('button');
+    btn.className = 'tab-btn';
+    btn.dataset.id = sc.id;
+    btn.innerHTML = `<span class="tab-badge">${sc.badge}</span><span>${sc.title}</span>`;
+    btn.onclick = () => startScenario(sc.id);
+    els.tabs.appendChild(btn);
+  });
+  if (scenarios.length) await startScenario(scenarios[0].id);
+  if (!staticMode) pollStatus();
+})();
+</script>
+</body>
+</html>
