@@ -10,3 +10,4 @@ colab_outputs/*.pt
 
 hf_model_repo/
 hf_space/affective_llm/
+hf_space/static/assets/*.glb

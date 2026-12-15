@@ -20,34 +20,35 @@ import numpy as np
 
 
 VOICE_CATALOG: List[Dict[str, str]] = [
-    # Ultra-Realistic Studio Neural HD Voices (edge-tts)
-    {"id": "neural:en-US-AndrewMultilingualNeural", "label": "Andrew HD (Warm Natural Male)", "engine": "neural_hd", "voice": "en-US-AndrewMultilingualNeural"},
-    {"id": "neural:en-US-BrianMultilingualNeural", "label": "Brian HD (Gritty Calm Male)", "engine": "neural_hd", "voice": "en-US-BrianMultilingualNeural"},
-    {"id": "neural:en-US-GuyNeural", "label": "Guy HD (Expressive Dramatic Male)", "engine": "neural_hd", "voice": "en-US-GuyNeural"},
-    {"id": "neural:en-US-DavisNeural", "label": "Davis HD (Deep Intense Male)", "engine": "neural_hd", "voice": "en-US-DavisNeural"},
-    {"id": "neural:en-GB-RyanNeural", "label": "Ryan UK HD (Sharp British Male)", "engine": "neural_hd", "voice": "en-GB-RyanNeural"},
-    {"id": "neural:en-US-AvaMultilingualNeural", "label": "Ava HD (Expressive Natural Female)", "engine": "neural_hd", "voice": "en-US-AvaMultilingualNeural"},
-    {"id": "neural:en-US-EmmaMultilingualNeural", "label": "Emma HD (Warm Clear Female)", "engine": "neural_hd", "voice": "en-US-EmmaMultilingualNeural"},
-    {"id": "neural:en-US-AriaNeural", "label": "Aria HD (Crisp AI / Sci-Fi Female)", "engine": "neural_hd", "voice": "en-US-AriaNeural"},
-    {"id": "neural:en-GB-SoniaNeural", "label": "Sonia UK HD (Composed British Female)", "engine": "neural_hd", "voice": "en-GB-SoniaNeural"},
-    # Local Offline Kokoro-82M ONNX Voices (zero external network)
-    {"id": "kokoro:am_adam", "label": "Kokoro · Adam (Local Male)", "engine": "kokoro", "voice": "am_adam"},
-    {"id": "kokoro:am_fenrir", "label": "Kokoro · Fenrir (Local Urgent Male)", "engine": "kokoro", "voice": "am_fenrir"},
-    {"id": "kokoro:am_michael", "label": "Kokoro · Michael (Local Deep Male)", "engine": "kokoro", "voice": "am_michael"},
-    {"id": "kokoro:bm_george", "label": "Kokoro · George UK (Local British Male)", "engine": "kokoro", "voice": "bm_george"},
-    {"id": "kokoro:af_heart", "label": "Kokoro · Heart (Local Warm Female)", "engine": "kokoro", "voice": "af_heart"},
-    {"id": "kokoro:af_bella", "label": "Kokoro · Bella (Local Crisp Female)", "engine": "kokoro", "voice": "af_bella"},
-    {"id": "kokoro:af_nova", "label": "Kokoro · Nova (Local Bright Female)", "engine": "kokoro", "voice": "af_nova"},
-    {"id": "kokoro:bf_emma", "label": "Kokoro · Emma UK (Local British Female)", "engine": "kokoro", "voice": "bf_emma"},
+    # Studio-Grade Kokoro-82M Neural Voices (100% Local ONNX · 0ms Network · Never Rate-Limited!)
+    {"id": "kokoro:am_michael", "label": "Michael · Deep Authoritative (US Male)", "engine": "kokoro", "voice": "am_michael"},
+    {"id": "kokoro:am_fenrir", "label": "Fenrir · Intense Urgent (US Male)", "engine": "kokoro", "voice": "am_fenrir"},
+    {"id": "kokoro:am_adam", "label": "Adam · Warm Natural (US Male)", "engine": "kokoro", "voice": "am_adam"},
+    {"id": "kokoro:am_onyx", "label": "Onyx · Gravelly Noir (US Male)", "engine": "kokoro", "voice": "am_onyx"},
+    {"id": "kokoro:bm_george", "label": "George · Crisp British (UK Male)", "engine": "kokoro", "voice": "bm_george"},
+    {"id": "kokoro:bm_daniel", "label": "Daniel · Calm Refined (UK Male)", "engine": "kokoro", "voice": "bm_daniel"},
+    {"id": "kokoro:af_heart", "label": "Heart · Expressive Warm (US Female)", "engine": "kokoro", "voice": "af_heart"},
+    {"id": "kokoro:af_bella", "label": "Bella · Smooth Clear (US Female)", "engine": "kokoro", "voice": "af_bella"},
+    {"id": "kokoro:af_nova", "label": "Nova · Bright Energetic (US Female)", "engine": "kokoro", "voice": "af_nova"},
+    {"id": "kokoro:af_sarah", "label": "Sarah · Conversational (US Female)", "engine": "kokoro", "voice": "af_sarah"},
+    {"id": "kokoro:bf_emma", "label": "Emma · Crisp AI / Sci-Fi (UK Female)", "engine": "kokoro", "voice": "bf_emma"},
+    {"id": "kokoro:bf_isabella", "label": "Isabella · Composed (UK Female)", "engine": "kokoro", "voice": "bf_isabella"},
+    # Cloud Microsoft Neural HD Voices (Auto-fallback to Kokoro if datacenter IP throttled)
+    {"id": "neural:en-US-DavisNeural", "label": "Davis HD · Intense Male (Cloud)", "engine": "neural_hd", "voice": "en-US-DavisNeural"},
+    {"id": "neural:en-US-AndrewMultilingualNeural", "label": "Andrew HD · Warm Male (Cloud)", "engine": "neural_hd", "voice": "en-US-AndrewMultilingualNeural"},
+    {"id": "neural:en-US-GuyNeural", "label": "Guy HD · Dramatic Male (Cloud)", "engine": "neural_hd", "voice": "en-US-GuyNeural"},
+    {"id": "neural:en-GB-RyanNeural", "label": "Ryan UK HD · British Male (Cloud)", "engine": "neural_hd", "voice": "en-GB-RyanNeural"},
+    {"id": "neural:en-US-AvaMultilingualNeural", "label": "Ava HD · Expressive Female (Cloud)", "engine": "neural_hd", "voice": "en-US-AvaMultilingualNeural"},
+    {"id": "neural:en-US-AriaNeural", "label": "Aria HD · Crisp AI Female (Cloud)", "engine": "neural_hd", "voice": "en-US-AriaNeural"},
 ]
 
 VOICE_MAP: Dict[str, Dict[str, str]] = {v["id"]: v for v in VOICE_CATALOG}
 
 SCENARIO_DEFAULT_VOICES: Dict[str, str] = {
-    "gta_cop": "neural:en-US-DavisNeural",
-    "gta_driver": "neural:en-US-GuyNeural",
-    "rogue_ai": "neural:en-US-AriaNeural",
-    "party_jordan": "neural:en-US-AvaMultilingualNeural",
+    "gta_cop": "kokoro:am_michael",
+    "gta_driver": "kokoro:am_fenrir",
+    "rogue_ai": "kokoro:bf_emma",
+    "party_jordan": "kokoro:af_heart",
 }
 
 _CLEAN_RE = re.compile(r"[*_`#>~\[\]]+")
@@ -133,8 +134,19 @@ class HybridNeuralTTS:
 
         try:
             if os.path.exists(self.kokoro_model_path) and os.path.exists(self.kokoro_voices_path):
+                import onnxruntime as ort
                 from kokoro_onnx import Kokoro
-                self._kokoro = Kokoro(self.kokoro_model_path, self.kokoro_voices_path)
+
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = int(os.environ.get("KOKORO_THREADS", "4"))
+                opts.inter_op_num_threads = 1
+                opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                sess = ort.InferenceSession(
+                    self.kokoro_model_path,
+                    sess_options=opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                self._kokoro = Kokoro.from_session(sess, self.kokoro_voices_path)
                 self.kokoro_ready = True
         except Exception as e:
             print(f"[TTS] Kokoro offline init skipped: {e}", flush=True)
@@ -148,7 +160,8 @@ class HybridNeuralTTS:
         try:
             import soundfile as sf
 
-            samples, sr = self._kokoro.create(clean, voice=kokoro_voice, speed=speed, lang="en-us")
+            lang = "en-gb" if kokoro_voice.startswith(("bm_", "bf_")) else "en-us"
+            samples, sr = self._kokoro.create(clean, voice=kokoro_voice, speed=speed, lang=lang)
             samples = np.asarray(samples, dtype=np.float32)
             peak = float(np.max(np.abs(samples))) if samples.size > 0 else 1.0
             if peak > 0.98:

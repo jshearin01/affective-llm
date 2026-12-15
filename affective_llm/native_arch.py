@@ -1332,33 +1332,57 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         weights_path = os.path.join(save_dir, "affective_native_weights.pt")
         self.load_from_v03_checkpoint(weights_path)
 
+    def to(self, *args, **kwargs):
+        out = super().to(*args, **kwargs)
+        try:
+            self.device = next(self.router.parameters()).device
+        except StopIteration:
+            pass
+        for mods in self.bilinear_modules.values():
+            for mod in mods:
+                mod.invalidate_cache()
+        return out
+
     @classmethod
     def from_pretrained_v03(
         cls,
         config: Optional[AffectiveConfig] = None,
         checkpoint_path_or_dir: Optional[str] = None,
         mem_dim: int = 32,
+        device_override: Optional[str] = None,
+        dtype_override: Optional[torch.dtype] = None,
+        use_4bit_override: Optional[bool] = None,
     ) -> "AffectiveQwen3ForCausalLM":
         cfg = config or AffectiveConfig()
-        hw = resolve_hardware_settings(cfg)
+        if device_override is not None and dtype_override is not None and use_4bit_override is not None:
+            target_dev = device_override
+            target_dtype = dtype_override
+            use_4bit = use_4bit_override
+        else:
+            hw = resolve_hardware_settings(cfg)
+            target_dev = device_override or hw["device"]
+            target_dtype = dtype_override or hw["dtype"]
+            use_4bit = hw["use_4bit"] if use_4bit_override is None else use_4bit_override
+
         tokenizer = AutoTokenizer.from_pretrained(cfg.model_name, trust_remote_code=True)
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
 
         load_kwargs: Dict[str, Any] = {
             "trust_remote_code": True,
-            "dtype": hw["dtype"],
+            "dtype": target_dtype,
+            "low_cpu_mem_usage": True,
         }
-        if hw["device"] == "cuda":
+        if target_dev == "cuda":
             load_kwargs["device_map"] = "auto"
-            if hw["use_4bit"]:
+            if use_4bit:
                 from transformers import BitsAndBytesConfig
 
                 load_kwargs["quantization_config"] = BitsAndBytesConfig(
                     load_in_4bit=True,
                     bnb_4bit_quant_type="nf4",
                     bnb_4bit_use_double_quant=True,
-                    bnb_4bit_compute_dtype=hw["dtype"],
+                    bnb_4bit_compute_dtype=target_dtype,
                 )
         base_model = AutoModelForCausalLM.from_pretrained(cfg.model_name, **load_kwargs)
         base_model.eval()
