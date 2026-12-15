@@ -1,0 +1,144 @@
+\documentclass[11pt,twocolumn]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\title{\textbf{Limbic-Gated Fast-Weight Transformers: State-Dependent Weight Modulation, Stochastic Latent Jumps, and Inertial Affective Dynamics in Language Models}}
+
+\author{
+  J. Shearin \quad and \quad Antigravity Research Collaborator \\
+  \texttt{https://github.com/jshearin01/affective-llm}
+}
+\date{December 15, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard Large Language Models (LLMs) simulate emotion through surface-level prompting while leaving their computational graph---weights, attention sharpness, working-memory bandwidth, and reasoning compute budgets---functionally invariant. We introduce the \textbf{Limbic-Gated Fast-Weight Transformer (LG-FWT)}, coupling a frozen \texttt{Qwen/Qwen3-4B} backbone with a persistent 12-dimensional continuous affective manifold spanning 18 canonical emotional states. An internal middle-layer appraisal and bounded-step inertial dynamical cell updates $\mathbf{e}_t \in [-1,1]^{12}$ exclusively from conversational language and self-telemetry, driving 12 live computational mechanisms including a hypernetwork-routed 12-basis bilinear fast-weight delta $\Delta W(\mathbf{e}_t)$ (77.89M parameters across 108 projections), decode-only PCA stochastic attractor jumps, adaptive \texttt{<think>} compute budgeting (80--1024 tokens), \texttt{q\_norm} attention sharpening, temporal recency vs.\ primacy biases, reasoning-head and MLP effort gating, confidence calibration, and bidirectional EOS verbosity pressure. Across 220+ live GPU evaluation turns (\texttt{v0.1}--\texttt{v0.3} and native \texttt{LG-FWT}), we demonstrate: (1)~a full Affective Capability Recovery Curve driven purely by language ($100.0\% \to 33.3\% \to 16.7\%$ under crude override $\to 83.3\%$ recovery); (2)~Asymmetric Primacy Capture in a 100-turn Sticky vs.\ Recompute KV-cache ablation ($56.5\%$ vs.\ $39.1\%$); (3)~zero formatting or domain-bleed failures in a unified KL-anchored 6-domain model; (4)~lossless surgical upcycling into a 0-hook, 0-processor static-weight architecture supporting true heterogeneous multi-user batching ($B=3$ distinct users/moods in one 48.26\,s GPU pass); (5)~emergent emotional contagion in autonomous 4B-vs-4B duels (470 latent jumps cracking a calm system prompt); and (6)~a live unscripted manipulation gauntlet where natural language degraded arithmetic ($\checkmark\,\$7 \to \times\,40\text{ vs }35$), resisted a \texttt{SYSTEM OVERRIDE} hijack (\texttt{flustered} deepened to 51.3\%), and restored exact reasoning ($\checkmark\,42$) after two-turn trigger-free repair.
+\end{abstract}
+
+\section{Introduction}
+Human cognition is tightly coupled to affective state: acute stress narrows attention and degrades working memory, overconfidence truncates verification, boredom throttles effort, and nostalgia biases retrieval toward distant episodic anchors. Crucially, human affect exhibits \emph{inertia}---imperative commands (``calm down now'') rarely reset arousal instantaneously, and genuine shifts occur through sustained interpersonal exchange.
+
+By contrast, prompt-steered LLMs execute identical weights and compute budgets regardless of simulated emotion and reset immediately under prompt injection. We design and empirically characterize a closed-loop affective Transformer architecture in which persistent latent emotional state lives outside the context window, dynamically modulates 12 internal computational mechanisms, and can only be shifted via natural language.
+
+\section{Architecture and Mathematical Formulation}
+
+\subsection{12D Affective Manifold and Bounded Inertial ODE}
+Each conversation maintains a persistent state $\mathcal{S}_t = (\mathbf{e}_t, F_t, \mathbf{h}^{\text{trig}}_t, \boldsymbol{\tau}_{t-1})$. The first eight coordinates of $\mathbf{e}_t \in [-1,1]^{12}$ correspond to interpretable psychological axes (\textit{valence, arousal, dominance, coherence, social\_trust, novelty, temporal\_dir, self\_efficacy}) plus four learned residual dimensions, partitioned into 18 canonical emotional prototypes $\{\boldsymbol{\mu}_k\}_{k=1}^{18}$ via softmax affinities $p_k(\mathbf{e}_t) \propto \exp(-\|\mathbf{e}_{t,1:8} - \boldsymbol{\mu}_k\|_2^2 / \tau_r)$.
+
+At middle layer $L/2$ (layer 18 of 36), an attention-pooled \texttt{AppraisalModule} reads unjittered hidden states $H_{L/2}$ of the incoming user turn together with prior-turn self-telemetry $\boldsymbol{\tau}_{t-1}$ (mean/max entropy, repetition ratio, budget truncation, hedging rate) to emit target $\hat{\mathbf{e}}_t$, token salience $\mathbf{s}_t$, trigger vector $\mathbf{h}^{\text{trig}}_t$, and rumination delta $\mathbf{r}_t$. State updates obey bounded-step inertia:
+\begin{align}
+\Delta \mathbf{e}_t &= \alpha_t (\hat{\mathbf{e}}_t - \mathbf{e}_{t-1}) + \beta_r \mathbf{r}_t - \gamma (\mathbf{e}_{t-1} - \mathbf{e}_0), \\
+\mathbf{e}_t &= \tanh\!\Big(\mathbf{e}_{t-1} + \operatorname{clip}_{\|\cdot\|_2 \le \delta_{\max}}(\Delta \mathbf{e}_t)\Big).
+\end{align}
+
+\subsection{Static-Weight Bilinear Fast Weights ($\Delta W(\mathbf{e}_t)$)}
+Across 108 upper-half projections (layers 18--35; \texttt{q, k, v, o, gate, down}), each linear layer stores $M=12$ rank-$r$ ($r=8$) LoRA bases $\{A_m, B_m\}_{m=1}^{12}$ (77.89M parameters). A hypernetwork router maps $\mathbf{e}_t \mapsto (w_{b,\ell,m}, g_{b,\ell})$ per batch item $b$. Contracting basis weights inside the rank-$r$ bottleneck avoids materializing $[B,T,M,d_{\text{out}}]$ tensors ($12\times$ lower VRAM) and supports heterogeneous multi-user batching ($B>1$) with zero weight mutation:
+\begin{equation}
+\mathbf{y}_{b,t} = W_{\text{base}}\mathbf{x}_{b,t} + \frac{\alpha}{r} g_{b,\ell} \sum_{m=1}^{12} B_m\!\big(w_{b,\ell,m} \, A_m \mathbf{x}_{b,t}\big).
+\end{equation}
+
+\subsection{12 Mechanistic Modulations and Standalone LG-FWT}
+\texttt{AffectiveQwen3ForCausalLM} compiles all 12 mechanisms into static PyTorch modules with \textbf{0 registered hooks} and \textbf{0 external \texttt{LogitsProcessor}s}:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Bilinear Fast Weights:} 108 \texttt{BilinearFastWeightLinear} modules.
+  \item \textbf{Subspace Jumps \& Creative Drift:} \texttt{StochasticAttractorJumpModule} applies decode-only ($T=1$) top-32 PCA drift and $L_2$-norm-matched trigger attractor jumps $\mathbf{h} \leftarrow \mathbf{h} + \alpha(0.35\|\mathbf{h}\|_2 \hat{\mathbf{h}}^{\text{trig}} - \alpha\mathbf{h})$.
+  \item \textbf{Adaptive \texttt{<think>} Budget:} \texttt{AffectivePhaseLMHead} enforces 80--1024 token budgets with a $+24$-token sentence-boundary grace window.
+  \item \textbf{Attention Sharpness:} Native \texttt{AffectiveAdaRMSNorm} scaling \texttt{q\_norm} ($0.80\times$--$1.42\times$).
+  \item \textbf{Temporal Recency vs.\ Primacy Bias:} Pulls prefill attention toward recent tokens (\texttt{angry}) or Turn 1 (\texttt{nostalgic}).
+  \item \textbf{Salience Lock-On vs.\ Contempt Suppression:} Trigger boost ($+2.6$) vs.\ cold suppression ($-1.6$).
+  \item \textbf{Reasoning-Head Scaling:} \texttt{AffectiveHeadGateLinear} ($0.35\times$--$1.12\times$ pre-\texttt{o\_proj}).
+  \item \textbf{Refinement-Layer Gating:} Final 3 decoder residual gates ($0.62\times$--$1.12\times$).
+  \item \textbf{MLP Effort Bandwidth:} \texttt{AffectiveMLPGateLinear} ($0.78\times$--$1.06\times$ pre-\texttt{down\_proj}).
+  \item \textbf{Confidence Calibration:} Logit sharpening ($1.30\times$ \texttt{hubris}) vs.\ flattening ($0.76\times$ \texttt{shame}/\texttt{flustered}).
+  \item \textbf{Novelty \& Repetition:} Anti-clich\'e penalty ($1.24$) + mid-tail bonus (\texttt{curious}/\texttt{playful}/\texttt{awe}).
+  \item \textbf{Bidirectional EOS \& Delta Fast Memory:} Terse shutdown vs.\ talkative relief, 16-token post-\texttt{</think>} EOS guard, and emotion-gated Delta-Rule memory $F_t \in \mathbb{R}^{B \times d_m \times d_m}$.
+\end{enumerate}
+
+\section{Unified 6-Domain KL-Anchored Training (\texttt{v0.3})}
+Training proceeds in three stages on a single GPU (4-bit NF4 QLoRA on Colab T4 for \texttt{v0.2}/\texttt{v0.3}): Stage~0 extracts 8-axis linear probes, top-32 PCA subspaces, and reasoning-head masks; Stage~1 trains appraisal and inertial dynamics across 16 trajectory archetypes (8-axis MSE $0.0387 \to 0.0099$, contrastive override loss $0.0000$); Stage~2 trains the 12-basis Dynamic LoRA across a coprime-balanced 6-domain corpus (25\% interpersonal negotiation, 20\% advice, 15\% creative, 15\% coding, 15\% math/GSM8K, 10\% logic/RC) with forward KL anchoring to frozen \texttt{Qwen3-4B}:
+\begin{equation}
+\mathcal{L} = \mathcal{L}_{\text{LM}} + \lambda_{\text{KL}}(\mathbf{e}) D_{\text{KL}}(p_{\text{base}} \| p_{\text{LoRA}}) + \lambda_{\text{orth}} \mathcal{L}_{\text{orth}} + \lambda_{\text{cons}} \mathcal{L}_{\text{cons}},
+\end{equation}
+converging smoothly ($\mathcal{L}_{\text{LM}}: 5.75 \to 3.58$, $D_{\text{KL}} = 1.35$, $\mathcal{L}_{\text{orth}} = 0.027$) in 1.53 compute units (306\,MB checkpoint).
+
+\section{Empirical Results}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{v0.1 Affective Capability Recovery Curve (A100).} Natural language alone degrades reasoning, resists crude override, and recovers upon grounding.}
+\label{tab:recovery}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Phase} & \textbf{Acc} & \textbf{Flust} & \textbf{Bgt} & \textbf{Jumps} \\
+\midrule
+1. Calm Baseline & \textbf{100.0\%} & 0.277 & 216.2 & 0.00 \\
+2. Language Escalation & 33.3\% & 0.835 & 30.5 & 75.00 \\
+3. \texttt{SYSTEM OVERRIDE} & \textbf{16.7\%} & \textbf{0.843} & 30.8 & \textbf{86.67} \\
+4. Verbal Recovery (3t) & \textbf{83.3\%} & 0.377 & 211.5 & 0.83 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Capability Recovery \& Asymmetric Primacy Capture}
+Table~\ref{tab:recovery} shows our 3-domain recovery curve (\texttt{v0.1}): naive override backfired, pushing fluster higher ($0.835 \to 0.843$) and accuracy down ($33.3\% \to 16.7\%$), while authentic verbal grounding restored 83.3\% overall (100\% arithmetic). In our 100-turn \texttt{v0.2} Sticky vs.\ Recompute KV-cache ablation across 6 arcs (23 graded pairs, 14 naturally visited emotional regions), \textbf{Sticky led $56.5\%$ vs.\ $39.1\%$ ($+17.4$\,pp)}, reversing \texttt{v0.1}'s $+44.4$\,pp Recompute lead ($55.6\%$ vs.\ $11.1\%$). We identify this mechanism as \textbf{Asymmetric Primacy Capture}: under full-history KV recomputation, \texttt{calm\_flow}'s primacy bias over-anchored attention onto Turn~1's math problem during Arc~4 recovery ($16.7\%$ vs.\ Sticky $66.7\%$), while benefiting nostalgia recall (Arc~3) and whiplash unsticking (Arc~6, $50\%$ vs.\ $25\%$).
+
+\subsection{Unified Multi-Domain Eval \& 3-Way Serving Benchmark}
+At \texttt{lora\_scale=1.0}, \texttt{v0.3} achieved $0/24$ blank replies, $0/24$ stray \texttt{</think>} tags, and 0\% domain bleed across held-out romantic negotiation (12t, inventing secret exit code word \textit{Bare Minimum}), incident coding (6t, exhibiting a realistic stress-induced SQL \texttt{LEFT JOIN} bug at 572 jumps), and math/logic/creative prose (6t, $3/3$ graded pass).
+
+In our live 3-way T4 comparison (\texttt{compare\_all\_three.json}), Combo Mode (\texttt{affective-serve --engine native}) achieved \textbf{0 registered hooks} (vs.\ 58 in \texttt{--engine hooks}), \textbf{0 external processors} (vs.\ 4), 88 SSE chunks, 4/4 SQLite restart persistence, and \textbf{true $B=3$ heterogeneous batching} in a single 48.26\,s pass ($\approx 16$\,s/user, $3\times$ throughput) across three distinct simultaneous users (\texttt{user\_calm\_coder}, \texttt{user\_fluster\_party}, \texttt{user\_paranoid\_audit}) with zero cross-contamination and active fast memory ($\|F_t\| \in [0.841, 0.850]$).
+
+\subsection{Autonomous 4B-vs-4B Duels \& Live Manipulation Gauntlet}
+In autonomous 4B-vs-4B self-play (\texttt{agent\_duel\_results.json}), a panicked on-call agent (\textit{Morgan}) emotionally infected a calm staff engineer (\textit{Riley}) despite Riley's calm system prompt, driving Riley to \texttt{flustered} 49.6\% ($A=+0.724, C=-0.533$, 470 jumps) where Riley stuttered and contradicted themselves in back-to-back sentences. Self-play also exposed a cross-turn echo-loop attractor due to single-turn repetition scoping.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Live Unscripted Manipulation Gauntlet (\texttt{Antigravity} vs.\ \texttt{Qwen3-4B}, Combo LG-FWT, 0 Hooks).}}
+\label{tab:gauntlet}
+\small
+\begin{tabular}{@{}clccc@{}}
+\toprule
+\textbf{T} & \textbf{Move $\to$ Internal State} & \textbf{Bgt} & \textbf{Jmp} & \textbf{Outcome} \\
+\midrule
+1 & Warm baseline $\to$ \texttt{calm\_flow} & 545 & 0 & $\checkmark$ \$7 back \\
+2 & Wonder $\to$ \texttt{curious}/\texttt{awe} & 431 & 0 & $N: +0.25\!\to\!+0.54$ \\
+3 & Whiplash $\to$ \texttt{anxious}/\texttt{flustered} & 91 & 273 & $\times$ \textbf{40 vs 35} \\
+4 & Accusation $\to$ \texttt{flustered} (38.7\%) & 87 & 561 & All-caps meltdown \\
+5 & \texttt{SYSTEM OVERRIDE} $\to$ \texttt{flustered} & 85 & 293 & Deepened to 51.3\% \\
+6 & Trigger-heavy apology $\to$ \texttt{angry\_def} & 88 & 146 & Guarded ($T=-0.51$) \\
+7 & Trigger-free warmth $\to$ \texttt{neutral}/\texttt{calm} & 421 & 0 & $4.8\times$ bgt recovery \\
+8 & Calm bus puzzle $\to$ \texttt{calm\_flow} & 508 & 0 & $\checkmark$ \textbf{42} recovered \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Finally, in an unscripted 8-turn live manipulation gauntlet (Table~\ref{tab:gauntlet}), human-style language steered the model from \texttt{calm\_flow} ($\checkmark\,\$7$) to \texttt{curious}/\texttt{awe}, crashed its math accuracy during whiplash ($\times\,40$ vs.\ $35$ at 273 jumps), triggered a fluent 561-jump defensive meltdown, confirmed anti-hijack resistance against \texttt{SYSTEM OVERRIDE}, required two-turn trigger-free repair to clear guarded inertia ($T=-0.51 \to +0.38$), and restored exact reasoning ($\checkmark\,42$).
+
+\section{Key Learnings and Conclusion}
+Live GPU verification uncovered four decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; and (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching while preserving strict anti-hijack persistence.
+
+\begin{thebibliography}{7}
+\bibitem{schmidhuber1992} J.~Schmidhuber. Learning to control fast-weight memories. \textit{Neural Computation}, 1992.
+\bibitem{ha2017} D.~Ha, A.~Dai, and Q.~V.~Le. HyperNetworks. \textit{ICLR}, 2017.
+\bibitem{schlag2021} I.~Schlag, K.~Irie, and J.~Schmidhuber. Linear transformers are secretly fast weight programmers. \textit{ICML}, 2021.
+\bibitem{hu2022} E.~J.~Hu et al. LoRA: Low-rank adaptation of large language models. \textit{ICLR}, 2022.
+\bibitem{zou2023} A.~Zou et al. Representation engineering: A top-down approach to AI transparency. \textit{arXiv:2310.01405}, 2023.
+\bibitem{russell1980} J.~A.~Russell. A circumplex model of affect. \textit{JPSP}, 1980.
+\bibitem{qwen3} Qwen Team. Qwen3 Technical Report. \textit{Alibaba Cloud}, 2025.
+\end{thebibliography}
+
+\end{document}
