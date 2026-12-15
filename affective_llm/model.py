@@ -16,6 +16,8 @@ from affective_llm.config import AffectiveConfig, resolve_hardware_settings
 from affective_llm.dynamic_lora import DynamicLoRAController, inject_dynamic_lora
 from affective_llm.manifold import AffectiveDynamics, AffectiveState
 from affective_llm.mechanisms import (
+    AffectiveNoveltyRepetitionProcessor,
+    ConfidenceLogitsProcessor,
     DepletionEOSLogitsProcessor,
     MechanismsController,
     PacingPlan,
@@ -274,7 +276,7 @@ class AffectiveLLM:
             n_sal = min(token_salience.shape[0], prompt_len)
             aligned_salience[-n_sal:] = token_salience[-n_sal:]
 
-        # 3. Configure logits processors (<think> budget & depletion EOS pressure)
+        # 3. Configure all 4 affective logits processors
         think_proc = ThinkBudgetLogitsProcessor(
             think_start_id=self.think_start_id,
             think_end_id=self.think_end_id,
@@ -283,10 +285,16 @@ class AffectiveLLM:
         )
         eos_proc = DepletionEOSLogitsProcessor(
             eos_token_id=int(self.tokenizer.eos_token_id or 0),
-            max_eos_bias=plan.depletion_eos_bias,
+            max_eos_bias=plan.eos_bias,
             prompt_len=prompt_len,
         )
-        logits_processors = LogitsProcessorList([think_proc, eos_proc])
+        conf_proc = ConfidenceLogitsProcessor(confidence_scale=plan.confidence_scale)
+        nov_proc = AffectiveNoveltyRepetitionProcessor(
+            repetition_penalty=plan.repetition_penalty,
+            novelty_boost=plan.novelty_boost,
+            prompt_len=prompt_len,
+        )
+        logits_processors = LogitsProcessorList([think_proc, eos_proc, conf_proc, nov_proc])
 
         # 4. Run generation (handling sticky vs recomputed KV-cache)
         gen_kwargs: Dict[str, Any] = {
@@ -330,14 +338,15 @@ class AffectiveLLM:
                     reused_sticky = True
 
         if not reused_sticky:
-            # Fresh full forward pass with optional affective 4D bias if eager/sdpa attention
+            # Fresh full forward pass with 4D recency/primacy/salience/contempt attention bias
             attn_impl = getattr(self.model.config, "_attn_implementation", "")
-            if attn_impl in ("eager", "sdpa") and aligned_salience is not None:
+            if attn_impl in ("eager", "sdpa"):
                 bias_4d = build_affective_attention_bias(
                     seq_len=prompt_len,
                     token_salience=aligned_salience,
                     recency_bias=plan.recency_bias,
-                    trigger_salience_bias=plan.trigger_salience_bias,
+                    salience_bias=plan.salience_bias,
+                    primacy_bias=plan.primacy_bias,
                     device=self.device,
                     dtype=next(self.model.parameters()).dtype,
                 )

@@ -64,14 +64,15 @@ def compute_state_consistency_loss(
         hidden_states=h_resp,
         e_prev=target_e_vec.unsqueeze(0),
     )
-    return F.mse_loss(pred_target[0, :4], target_e_vec[:4])
+    k = agent.config.manifold.interpretable_dim
+    return F.mse_loss(pred_target[0, :k], target_e_vec[:k])
 
 
 def run_stage2(
     model_name: str,
     stage1_dir: str | None,
     output_dir: str,
-    num_examples: int = 960,
+    num_examples: int = 1440,
     epochs: int = 3,
     lr: float = 2e-4,
     max_length: int = 512,
@@ -103,12 +104,13 @@ def run_stage2(
     trainable = agent.lora_controller.trainable_parameters()
     n_trainable = sum(p.numel() for p in trainable)
     print(
-        f"[Stage 2] Training {n_trainable:,} Dynamic LoRA + HyperRouter params "
-        f"on {len(examples)} 4-domain examples ..."
+        f"[Stage 2] Training {n_trainable:,} Dynamic LoRA ({cfg.lora.num_bases} bases) + HyperRouter params "
+        f"on {len(examples)} 18-state examples ..."
     )
 
     optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=1e-2)
     grad_accum = hw["grad_accum"]
+    k_interp = cfg.manifold.interpretable_dim
 
     agent.model.train()
     agent.lora_controller.router.train()
@@ -132,7 +134,9 @@ def run_stage2(
             labels = labels.unsqueeze(0).to(agent.device)
 
             e_vec = torch.zeros(cfg.manifold.state_dim, device=agent.device, dtype=torch.float32)
-            e_vec[:4] = torch.tensor(ex.state_vadc, device=agent.device, dtype=torch.float32)
+            e_vec[:k_interp] = torch.tensor(
+                ex.state_vadc[:k_interp], device=agent.device, dtype=torch.float32
+            )
 
             agent.lora_controller.apply_state(e_vec)
 

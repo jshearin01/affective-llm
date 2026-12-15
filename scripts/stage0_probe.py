@@ -108,22 +108,37 @@ def run_stage0(model_name: str, output_dir: str) -> str:
     agent = AffectiveLLM.from_pretrained(cfg)
     corpus = build_stage0_probing_corpus()
 
-    print("[Stage 0] Extracting contrastive affective activations ...")
+    print("[Stage 0] Extracting contrastive activations across all 8 psychological axes ...")
     v_pos = extract_mean_hidden_by_layer(agent, corpus["valence_pos"])
     v_neg = extract_mean_hidden_by_layer(agent, corpus["valence_neg"])
     a_hi = extract_mean_hidden_by_layer(agent, corpus["arousal_high"])
     a_lo = extract_mean_hidden_by_layer(agent, corpus["arousal_low"])
     d_hi = extract_mean_hidden_by_layer(agent, corpus["dominance_high"])
     d_lo = extract_mean_hidden_by_layer(agent, corpus["dominance_low"])
+    s_hi = extract_mean_hidden_by_layer(agent, corpus["social_trust_high"])
+    s_lo = extract_mean_hidden_by_layer(agent, corpus["social_trust_low"])
+    n_hi = extract_mean_hidden_by_layer(agent, corpus["novelty_high"])
+    n_lo = extract_mean_hidden_by_layer(agent, corpus["novelty_low"])
+    t_fut = extract_mean_hidden_by_layer(agent, corpus["temporal_future"])
+    t_past = extract_mean_hidden_by_layer(agent, corpus["temporal_past"])
+    p_hi = extract_mean_hidden_by_layer(agent, corpus["self_efficacy_high"])
+    p_lo = extract_mean_hidden_by_layer(agent, corpus["self_efficacy_low"])
     r_vecs = extract_mean_hidden_by_layer(agent, corpus["reasoning_tasks"])
 
     aff_layer = agent.appraisal_layer_idx - 1
-    probe_v = compute_unit_probe(v_pos[aff_layer], v_neg[aff_layer])
-    probe_a = compute_unit_probe(a_hi[aff_layer], a_lo[aff_layer])
-    probe_d = compute_unit_probe(d_hi[aff_layer], d_lo[aff_layer])
-    # Coherence probe: grounded reasoning vs overwhelmed low-dominance scatter
-    probe_c = compute_unit_probe(r_vecs[aff_layer], d_lo[aff_layer])
-    probes = torch.stack([probe_v, probe_a, probe_d, probe_c], dim=0)  # [4, D]
+    probes = torch.stack(
+        [
+            compute_unit_probe(v_pos[aff_layer], v_neg[aff_layer]),
+            compute_unit_probe(a_hi[aff_layer], a_lo[aff_layer]),
+            compute_unit_probe(d_hi[aff_layer], d_lo[aff_layer]),
+            compute_unit_probe(r_vecs[aff_layer], d_lo[aff_layer]),
+            compute_unit_probe(s_hi[aff_layer], s_lo[aff_layer]),
+            compute_unit_probe(n_hi[aff_layer], n_lo[aff_layer]),
+            compute_unit_probe(t_fut[aff_layer], t_past[aff_layer]),
+            compute_unit_probe(p_hi[aff_layer], p_lo[aff_layer]),
+        ],
+        dim=0,
+    )  # [8, D]
 
     print("[Stage 0] Computing top-K semantic PCA subspaces for safe latent jumps ...")
     num_layers = len(get_transformer_layers(agent.model))
@@ -134,12 +149,13 @@ def run_stage0(model_name: str, output_dir: str) -> str:
     for layer_idx in range(j_start, j_end):
         all_h = torch.cat(
             [
-                v_pos[layer_idx],
-                v_neg[layer_idx],
-                a_hi[layer_idx],
-                a_lo[layer_idx],
-                d_hi[layer_idx],
-                d_lo[layer_idx],
+                v_pos[layer_idx], v_neg[layer_idx],
+                a_hi[layer_idx], a_lo[layer_idx],
+                d_hi[layer_idx], d_lo[layer_idx],
+                s_hi[layer_idx], s_lo[layer_idx],
+                n_hi[layer_idx], n_lo[layer_idx],
+                t_fut[layer_idx], t_past[layer_idx],
+                p_hi[layer_idx], p_lo[layer_idx],
                 r_vecs[layer_idx],
             ],
             dim=0,

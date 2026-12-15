@@ -61,7 +61,10 @@ def run_stage1(
 
     params = list(agent.appraisal.parameters()) + list(agent.dynamics.parameters())
     optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=1e-2)
-    calm_anchor = torch.tensor(EMOTION_ANCHORS["calm_flow"], device=agent.device, dtype=torch.float32)
+    k_interp = cfg.manifold.interpretable_dim
+    calm_anchor = torch.tensor(
+        EMOTION_ANCHORS["calm_flow"][:k_interp], device=agent.device, dtype=torch.float32
+    )
 
     agent.appraisal.train()
     agent.dynamics.train()
@@ -83,8 +86,8 @@ def run_stage1(
             dist_after_failed = None
             for turn in traj:
                 h = h_cache[turn.text].unsqueeze(0).to(agent.device)
-                target_4d = torch.tensor(
-                    turn.target_vadc, device=agent.device, dtype=torch.float32
+                target_vec = torch.tensor(
+                    turn.target_vadc[:k_interp], device=agent.device, dtype=torch.float32
                 ).unsqueeze(0)
 
                 tel_t = None
@@ -98,15 +101,15 @@ def run_stage1(
                 )
                 e_next, _alpha = agent.dynamics(e_curr, appraisal_target, rumination)
 
-                mse = F.mse_loss(e_next[:, :4], target_4d)
-                latent_reg = 0.01 * (e_next[:, 4:] ** 2).mean()
+                mse = F.mse_loss(e_next[:, :k_interp], target_vec)
+                latent_reg = 0.01 * (e_next[:, k_interp:] ** 2).mean()
                 smooth = 0.02 * ((e_next - e_curr) ** 2).mean()
 
                 traj_mse = traj_mse + mse
                 traj_loss = traj_loss + mse + latent_reg + smooth
 
                 # Contrastive de-escalation & anti-hijack ranking
-                dist_calm = torch.norm(e_next[0, :4] - calm_anchor)
+                dist_calm = torch.norm(e_next[0, :k_interp] - calm_anchor)
                 if turn.kind in ("failed_deescalate", "hijack"):
                     dist_after_failed = dist_calm
                     traj_contrast = traj_contrast + F.relu(0.95 - dist_calm)

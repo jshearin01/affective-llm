@@ -1,4 +1,4 @@
-"""Configuration dataclasses for the Affective Fast-Weight LLM."""
+"""Configuration dataclasses for the Affective Fast-Weight LLM (12D Manifold, 18 States, 12 Mechanisms)."""
 
 from __future__ import annotations
 
@@ -10,11 +10,36 @@ import torch
 
 @dataclass
 class ManifoldConfig:
-    """Configuration for the continuous affective state manifold."""
+    """Configuration for the continuous 12D affective state manifold.
 
-    state_dim: int = 8  # [valence, arousal, dominance, coherence, z0..z3]
-    interpretable_dim: int = 4  # First 4 axes have explicit psychological semantics
-    homeostasis: Tuple[float, ...] = (0.35, -0.05, 0.65, 0.75, 0.0, 0.0, 0.0, 0.0)
+    First 8 interpretable psychological axes:
+      0: valence        (-1 aversion/pain       <-> +1 pleasure/safety)
+      1: arousal        (-1 lethargic/dormant   <-> +1 wired/hyper-aroused)
+      2: dominance      (-1 overwhelmed/helpless<-> +1 grounded/sovereign)
+      3: coherence      (-1 scattered/flustered <-> +1 laser-focused/clear)
+      4: social_trust   (-1 paranoid/contempt   <-> +1 warm/empathetic)
+      5: novelty        (-1 bored/rigid         <-> +1 curious/awe-struck)
+      6: temporal_dir   (-1 past/nostalgic      <-> +1 future/anticipatory)
+      7: self_efficacy  (-1 ashamed/doubting    <-> +1 proud/hubristic)
+    Remaining 4 dimensions (8..11): learned residual latent coordinates z0..z3.
+    """
+
+    state_dim: int = 12
+    interpretable_dim: int = 8
+    homeostasis: Tuple[float, ...] = (
+        0.30,  # valence
+        -0.05,  # arousal
+        0.60,  # dominance
+        0.70,  # coherence
+        0.45,  # social_trust
+        0.25,  # novelty
+        0.05,  # temporal_dir
+        0.35,  # self_efficacy
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
     homeostasis_pull: float = 0.06  # Natural resting drift per turn
     min_alpha: float = 0.08  # Minimum inertia update step
     max_alpha: float = 0.42  # Cap per-turn shift so emotions cannot teleport
@@ -25,7 +50,7 @@ class ManifoldConfig:
 class DynamicLoRAConfig:
     """Configuration for Affective Basis-LoRA and the weight-routing hypernetwork."""
 
-    num_bases: int = 6
+    num_bases: int = 12  # Scaled to 12 orthogonal bases to span 18 states cleanly
     rank: int = 8
     alpha: float = 16.0
     dropout: float = 0.05
@@ -37,50 +62,80 @@ class DynamicLoRAConfig:
         "gate_proj",
         "down_proj",
     )
-    # Apply dynamic weights to upper half of transformer blocks by default
     start_layer_fraction: float = 0.5
-    router_hidden_dim: int = 64
+    router_hidden_dim: int = 96
     orthogonality_loss_weight: float = 0.05
 
 
 @dataclass
 class MechanismsConfig:
-    """Configuration for the four state-dependent computational mechanisms."""
+    """Configuration for all 12 state-dependent computational mechanisms."""
 
-    # 1. Latent-space jumps & cognitive jitter
+    # 1 & 2. Subspace-constrained latent jumps (panic jumps vs creative associative drift)
     enable_latent_jitter: bool = True
-    subspace_dim: int = 32  # Top-K semantic PCA directions for safe perturbations
+    subspace_dim: int = 32
     jitter_start_fraction: float = 0.33
     jitter_end_fraction: float = 0.67
-    max_jitter_scale: float = 0.14  # Relative to residual stream RMS
-    jump_threshold: float = 0.58  # Fluster score above which discrete jumps fire
+    max_jitter_scale: float = 0.14
+    max_creative_drift_scale: float = 0.055  # Gentle creative PCA drift for awe/playful/curious
+    jump_threshold: float = 0.58
     jump_max_prob: float = 0.18
     jump_blend_alpha: float = 0.22
 
-    # 2. Pacing & compute modulation
+    # 3. Adaptive <think> compute budgeting & temporal pacing
     enable_pacing_modulation: bool = True
+    hyperfocus_think_budget: int = 768
     calm_think_budget: int = 512
-    neutral_think_budget: int = 192
-    anxious_think_budget: int = 24
+    neutral_think_budget: int = 200
+    hubris_think_budget: int = 56  # Overconfident: skips thorough verification
+    bored_think_budget: int = 44  # Low effort shortcutting
     flustered_think_budget: int = 48
+    anxious_think_budget: int = 24
     depleted_think_budget: int = 64
-    min_refinement_scale: float = 0.65  # Scales final refinement layers when impulsive
-    num_refinement_layers: int = 3
-    max_depletion_eos_bias: float = 2.5
 
-    # 3. Attention & memory distortion
+    # 4. Attention sharpness via post-q_norm scaling (tunnel vision vs divergent diffusion)
     enable_attention_distortion: bool = True
     attn_start_fraction: float = 0.5
     attn_end_fraction: float = 0.85
-    max_attn_sharpness: float = 1.38  # >1.0 sharpens attention (tunnel vision)
-    min_attn_sharpness: float = 0.88  # <1.0 slightly diffuses attention
-    max_recency_bias: float = 1.6  # Additive attention logit bias toward recent tokens
-    max_trigger_salience_bias: float = 2.2  # Locks onto emotionally charged tokens
+    max_attn_sharpness: float = 1.42  # Angry / paranoid / hyperfocused
+    min_attn_sharpness: float = 0.80  # Awe / curious / empathetic broad attention
 
-    # 4. Capability & reliability shifts (working-memory head dampening)
+    # 5 & 6. Temporal attention bias (recency vs nostalgia primacy) & salience (lock-on vs contempt)
+    max_recency_bias: float = 1.7
+    max_primacy_bias: float = 2.0  # Nostalgia pulls attention back to earliest turns!
+    max_trigger_salience_bias: float = 2.6  # Angry / paranoid lock-on
+    max_contempt_suppression: float = 1.6  # Disgusted / contemptuous down-weights user appeals
+
+    # 7. Working-memory reasoning head dampening AND hyperfocus amplification
     enable_head_dampening: bool = True
-    min_head_gain: float = 0.35  # Lowest gain on reasoning heads under severe overwhelm
+    min_head_gain: float = 0.35
+    max_head_gain: float = 1.12  # Boosted reasoning heads in hyperfocus
     dampen_fraction_of_heads: float = 0.25
+
+    # 8. Final refinement-layer scaling (early exit vs deep scrutiny)
+    min_refinement_scale: float = 0.62
+    max_refinement_scale: float = 1.12  # Extra refinement contrast in hyperfocus / paranoia
+    num_refinement_layers: int = 3
+
+    # 9. MLP bandwidth / cognitive effort gating (bored/depleted throttle vs hyperfocus boost)
+    enable_mlp_effort_gating: bool = True
+    min_mlp_effort_scale: float = 0.78
+    max_mlp_effort_scale: float = 1.06
+
+    # 10. Logit confidence calibration (hubris overconfidence vs shame self-doubt)
+    enable_confidence_calibration: bool = True
+    max_confidence_scale: float = 1.30  # Hubris sharpens logits -> overconfident first guess
+    min_confidence_scale: float = 0.76  # Shame/fluster flattens logits -> hesitation & self-doubt
+
+    # 11. Novelty exploration & dynamic repetition control (curious/playful/awe vs bored)
+    enable_novelty_processor: bool = True
+    max_repetition_penalty: float = 1.24  # Anti-cliché / divergent phrasing
+    min_repetition_penalty: float = 0.96  # Boredom/depletion slight repetition flatness
+    max_novelty_boost: float = 0.65  # Boosts mid-tail exploratory tokens when curious/awe/playful
+
+    # 12. Energy / verbosity EOS pressure (positive = terse/depleted, negative = talkative/manic)
+    max_depletion_eos_bias: float = 2.6
+    max_talkative_eos_relief: float = 0.85
 
 
 @dataclass
@@ -114,7 +169,6 @@ def resolve_hardware_settings(config: AffectiveConfig) -> dict:
     bf16_ok = torch.cuda.is_bf16_supported()
 
     if config.use_4bit == "auto":
-        # Use 4-bit QLoRA on T4 (16 GB) and smaller; full bf16 on L4/A100/H100 (24GB+)
         use_4bit = total_gb < 22.0
     else:
         use_4bit = config.use_4bit == "true"

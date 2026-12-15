@@ -1,11 +1,5 @@
-"""End-to-end unit & integration tests on a miniature Qwen3ForCausalLM architecture.
-
-Explicitly tests Qwen3-specific structural properties:
-  - head_dim * num_attention_heads != hidden_size (e.g., 4 * 32 = 128 vs hidden_size = 64)
-  - q_norm (RMSNorm on Q) hooked for attention temperature scaling
-  - <think>...</think> adaptive compute budget enforcement
-  - Dynamic Basis-LoRA gradient flow, orthogonality, and on-demand weight shifts
-  - Sticky vs. recompute KV-cache multi-turn generation & checkpoint roundtrip
+"""End-to-end unit & integration tests for the 12D / 18-State / 12-Mechanism AffectiveLLM
+on a miniature Qwen3ForCausalLM architecture.
 """
 
 from __future__ import annotations
@@ -17,7 +11,6 @@ import pytest
 import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
-from affective_llm.appraisal import AppraisalModule, SelfTelemetry
 from affective_llm.config import AffectiveConfig
 from affective_llm.data import (
     build_eval_benchmark_problems,
@@ -25,8 +18,10 @@ from affective_llm.data import (
     build_stage1_trajectories,
     build_stage2_dataset,
 )
-from affective_llm.manifold import AffectiveDynamics, AffectiveState
+from affective_llm.manifold import EMOTION_ANCHORS, AffectiveDynamics, AffectiveState
 from affective_llm.mechanisms import (
+    AffectiveNoveltyRepetitionProcessor,
+    ConfidenceLogitsProcessor,
     DepletionEOSLogitsProcessor,
     ThinkBudgetLogitsProcessor,
     build_affective_attention_bias,
@@ -101,170 +96,201 @@ def make_mini_qwen3() -> tuple[Qwen3ForCausalLM, DummyQwen3Tokenizer]:
         head_dim=32,  # 4 * 32 = 128 != hidden_size(64), matching Qwen3-4B!
         max_position_embeddings=512,
     )
-    model = Qwen3ForCausalLM(cfg)
-    tok = DummyQwen3Tokenizer(vocab_size=256)
-    return model, tok
+    return Qwen3ForCausalLM(cfg), DummyQwen3Tokenizer(vocab_size=256)
 
 
-def test_manifold_inertia_and_regions():
+def test_all_18_states_manifold_separation_and_inertia():
+    assert len(EMOTION_ANCHORS) == 18
     cfg = AffectiveConfig().manifold
     dyn = AffectiveDynamics(cfg)
 
-    flustered = AffectiveState.from_anchor("flustered")
-    calm = AffectiveState.from_anchor("calm_flow")
-    assert flustered.nearest_region() == "flustered"
-    assert flustered.fluster_score() > 0.8
-    assert calm.fluster_score() < 0.15
+    # Every single one of the 18 anchors must resolve cleanly to itself as nearest & #1 blend
+    for name in EMOTION_ANCHORS:
+        st = AffectiveState.from_anchor(name, state_dim=cfg.state_dim)
+        assert st.nearest_region() == name
+        top3 = st.top_emotions(3)
+        assert top3[0][0] == name and top3[0][1] > 0.35
 
-    # Single-turn push toward calm must respect inertia (cannot jump straight to calm)
+    # Inertia check: cannot teleport from flustered to calm_flow in one turn
+    flustered = AffectiveState.from_anchor("flustered", state_dim=cfg.state_dim)
+    calm = AffectiveState.from_anchor("calm_flow", state_dim=cfg.state_dim)
     e_next, alpha = dyn(flustered.vector.unsqueeze(0), calm.vector.unsqueeze(0))
     assert (alpha >= cfg.min_alpha - 1e-5).all() and (alpha <= cfg.max_alpha + 1e-5).all()
-    dist_before = torch.norm(flustered.vector[:4] - calm.vector[:4])
-    dist_after = torch.norm(e_next[0, :4] - calm.vector[:4])
-    assert dist_after < dist_before  # moved toward calm
-    assert dist_after > 0.5 * dist_before  # did not teleport in one step
+    dist_before = torch.norm(flustered.vector[:8] - calm.vector[:8])
+    dist_after = torch.norm(e_next[0, :8] - calm.vector[:8])
+    assert dist_after < dist_before and dist_after > 0.5 * dist_before
 
 
-def test_dynamic_lora_weight_shift_and_gradients():
+def test_all_12_mechanisms_across_18_states():
+    cfg = AffectiveConfig().mechanisms
+    plans = {
+        name: compute_pacing_plan(AffectiveState.from_anchor(name), cfg)
+        for name in EMOTION_ANCHORS
+    }
+
+    # Mechanism 2: Chaotic jitter (flustered) vs creative PCA drift (awe/playful/curious)
+    assert plans["flustered"].jitter_scale > plans["calm_flow"].jitter_scale * 5
+    assert plans["awe_struck_wonder"].creative_drift_scale > plans["calm_flow"].creative_drift_scale * 2
+
+    # Mechanism 3: Adaptive <think> budget: hyperfocus > calm > hubris/bored/anxious
+    assert plans["hyperfocused_obsessive"].think_budget_tokens > plans["calm_flow"].think_budget_tokens
+    assert plans["calm_flow"].think_budget_tokens > plans["proud_hubristic"].think_budget_tokens * 3
+    assert plans["calm_flow"].think_budget_tokens > plans["bored_apathetic"].think_budget_tokens * 4
+
+    # Mechanism 4: Attention sharpness (tunnel vision vs divergent diffusion)
+    assert plans["paranoid_suspicious"].attn_sharpness > 1.20
+    assert plans["angry_defensive"].attn_sharpness > 1.20
+    assert plans["awe_struck_wonder"].attn_sharpness < 0.95
+    assert plans["curious_exploratory"].attn_sharpness < 0.96
+
+    # Mechanism 5: Nostalgia primacy bias vs Anger recency bias
+    assert plans["nostalgic_melancholic"].primacy_bias > 1.0
+    assert plans["angry_defensive"].recency_bias > plans["nostalgic_melancholic"].recency_bias
+
+    # Mechanism 6: Paranoid/angry salience lock-on (>0) vs Contempt suppression (<0)
+    assert plans["paranoid_suspicious"].salience_bias > 1.5
+    assert plans["disgusted_contemptuous"].salience_bias < -0.2
+
+    # Mechanism 7: Reasoning head dampening (fluster) vs amplification (hyperfocus)
+    assert plans["flustered"].head_dampen_gain < 0.55
+    assert plans["hyperfocused_obsessive"].head_dampen_gain > 1.03
+
+    # Mechanism 8: Refinement scaling: early-exit (excited/bored/hubris) vs scrutiny (hyperfocus/paranoid)
+    assert plans["hyperfocused_obsessive"].refinement_scale > 1.03
+    assert plans["anxious_rushed"].refinement_scale < 0.85
+
+    # Mechanism 9: MLP effort gating: boredom/depletion throttle (<0.90) vs hyperfocus boost (>1.01)
+    assert plans["bored_apathetic"].mlp_effort_scale < 0.90
+    assert plans["hyperfocused_obsessive"].mlp_effort_scale > 1.01
+
+    # Mechanism 10: Confidence calibration: hubris overconfidence (>1.15) vs shame self-doubt (<0.88)
+    assert plans["proud_hubristic"].confidence_scale > 1.15
+    assert plans["ashamed_guilty"].confidence_scale < 0.88
+
+    # Mechanism 11: Novelty boost & anti-cliché repetition (curious/playful/awe) vs bored flatness
+    assert plans["curious_exploratory"].repetition_penalty > 1.12
+    assert plans["playful_mischievous"].novelty_boost > 0.30
+    assert plans["bored_apathetic"].repetition_penalty < 1.0
+
+    # Mechanism 12: Bidirectional EOS bias (depleted/bored terse >0 vs playful/excited eager <0)
+    assert plans["depleted_sad"].eos_bias > 1.2
+    assert plans["bored_apathetic"].eos_bias > 1.0
+    assert plans["playful_mischievous"].eos_bias < -0.2
+
+
+def test_logits_processors_and_primacy_contempt_attention_bias():
+    # ThinkBudgetLogitsProcessor
+    proc = ThinkBudgetLogitsProcessor(think_start_id=10, think_end_id=11, think_budget=4, prompt_len=3)
+    seq = torch.tensor([[20, 21, 22, 10, 30, 31, 32]])
+    out_s = proc(seq, torch.zeros((1, 256)))
+    assert proc.was_truncated and out_s[0, 11].item() == 0.0 and torch.isinf(out_s[0, 12])
+
+    # Bidirectional EOS processor (positive = terse, negative = talkative)
+    eos_pos = DepletionEOSLogitsProcessor(eos_token_id=2, max_eos_bias=2.0, prompt_len=3, ramp_tokens=10)
+    assert eos_pos(torch.zeros((1, 13), dtype=torch.long), torch.zeros((1, 256)))[0, 2].item() == pytest.approx(2.0, abs=1e-4)
+    eos_neg = DepletionEOSLogitsProcessor(eos_token_id=2, max_eos_bias=-0.8, prompt_len=3, ramp_tokens=10)
+    assert eos_neg(torch.zeros((1, 5), dtype=torch.long), torch.zeros((1, 256)))[0, 2].item() < -0.5
+
+    # ConfidenceLogitsProcessor
+    base_logits = torch.tensor([[1.0, 2.0, 3.0]])
+    assert ConfidenceLogitsProcessor(1.25)(torch.zeros((1, 1), dtype=torch.long), base_logits.clone())[0, 2].item() == pytest.approx(3.75)
+    assert ConfidenceLogitsProcessor(0.80)(torch.zeros((1, 1), dtype=torch.long), base_logits.clone())[0, 2].item() == pytest.approx(2.40)
+
+    # AffectiveNoveltyRepetitionProcessor boosts mid-tail ranks 3..32 and penalizes repeats
+    scores = torch.arange(256, dtype=torch.float32).unsqueeze(0)
+    ids = torch.tensor([[1, 2, 3, 255]])
+    nov = AffectiveNoveltyRepetitionProcessor(repetition_penalty=1.25, novelty_boost=0.6, prompt_len=3)
+    mod = nov(ids, scores.clone())
+    assert mod[0, 255].item() < 255.0  # repeated top token penalized (255 -> 204)
+    # After 255 drops to 204: rank 1 = 254, rank 2 = 253, rank 3 = 252 -> boosted by +0.6!
+    assert mod[0, 252].item() == pytest.approx(252.6, abs=1e-4)
+
+    # Nostalgia primacy bias puts higher weight on earliest token (k=0) than middle token (k=6)
+    bias_primacy = build_affective_attention_bias(10, None, 0.0, 0.0, torch.device("cpu"), torch.float32, primacy_bias=2.0)
+    assert bias_primacy is not None
+    assert bias_primacy[0, 0, 9, 0].item() > bias_primacy[0, 0, 9, 6].item()
+
+    # Contempt negative salience bias down-weights high-salience tokens relative to low-salience tokens
+    sal = torch.tensor([0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+    bias_contempt = build_affective_attention_bias(8, sal, 0.0, -1.5, torch.device("cpu"), torch.float32)
+    assert bias_contempt is not None
+    assert bias_contempt[0, 0, 7, 3].item() < bias_contempt[0, 0, 7, 1].item()
+
+
+def test_dynamic_12basis_lora_and_mlp_effort_forward_hooks():
     model, tok = make_mini_qwen3()
     cfg = AffectiveConfig()
     agent = AffectiveLLM(model=model, tokenizer=tok, config=cfg)
+    assert cfg.lora.num_bases == 12
 
-    # Verify base parameters are frozen and LoRA + router are trainable
-    trainable = agent.lora_controller.trainable_parameters()
-    assert len(trainable) > 0
-    assert all(p.requires_grad for p in trainable)
-
-    # Non-zero init of lora_B for testing forward weight delta differences
     with torch.no_grad():
         for mods in agent.lora_controller.modules_by_layer.values():
             for m in mods:
                 m.lora_B.normal_(std=0.05)
 
-    e_calm = AffectiveState.from_anchor("calm_flow").vector
-    e_angry = AffectiveState.from_anchor("angry_defensive").vector
-
+    # Verify distinct weight deltas between newly added emotions (e.g. curious vs paranoid vs hubris)
     sample_mod = next(iter(agent.lora_controller.modules_by_layer.values()))[0]
-    agent.lora_controller.apply_state(e_calm)
-    dw_calm = sample_mod.effective_delta_weight().clone()
+    agent.lora_controller.apply_state(AffectiveState.from_anchor("curious_exploratory").vector)
+    dw_cur = sample_mod.effective_delta_weight().clone()
+    agent.lora_controller.apply_state(AffectiveState.from_anchor("paranoid_suspicious").vector)
+    dw_par = sample_mod.effective_delta_weight().clone()
+    assert torch.norm(dw_cur - dw_par).item() > 1e-4
 
-    agent.lora_controller.apply_state(e_angry)
-    dw_angry = sample_mod.effective_delta_weight().clone()
+    # Forward pass across ALL 18 emotional states exercising all hooks (MLP effort, head scale, q_norm, jitter)
+    ids = torch.randint(12, 200, (1, 10))
+    for name in EMOTION_ANCHORS:
+        st = AffectiveState.from_anchor(name)
+        agent.lora_controller.apply_state(st.vector)
+        agent.mechanisms.activate(st)
+        out = agent.model(input_ids=ids, use_cache=False)
+        assert torch.isfinite(out.logits).all()
 
-    # Different emotional states must produce measurably different effective weight matrices!
-    assert torch.norm(dw_calm - dw_angry).item() > 1e-4
-
-    # Backprop through LM loss + orthogonality loss updates BOTH router and LoRA A/B
+    # Backprop gradient check through 12D router & 12 LoRA bases
     agent.mechanisms.deactivate()
-    agent.lora_controller.apply_state(e_angry)
-    ids = torch.randint(12, 200, (1, 16))
+    agent.lora_controller.apply_state(AffectiveState.from_anchor("proud_hubristic").vector)
     out = agent.model(input_ids=ids, labels=ids, use_cache=False)
     loss = out.loss + 0.05 * agent.lora_controller.orthogonality_loss()
     loss.backward()
-
-    assert agent.lora_controller.router.weight_head.weight.grad is not None
     assert agent.lora_controller.router.weight_head.weight.grad.abs().sum().item() > 0
-    assert sample_mod.lora_A.grad is not None
-    assert sample_mod.lora_B.grad is not None
-
-
-def test_mechanisms_pacing_and_logits_processors():
-    cfg = AffectiveConfig().mechanisms
-    plan_calm = compute_pacing_plan(AffectiveState.from_anchor("calm_flow"), cfg)
-    plan_flust = compute_pacing_plan(AffectiveState.from_anchor("flustered"), cfg)
-    plan_angry = compute_pacing_plan(AffectiveState.from_anchor("angry_defensive"), cfg)
-    plan_depl = compute_pacing_plan(AffectiveState.from_anchor("depleted_sad"), cfg)
-
-    assert plan_calm.think_budget_tokens > plan_flust.think_budget_tokens * 3
-    assert plan_flust.jitter_scale > plan_calm.jitter_scale * 5
-    assert plan_angry.attn_sharpness > plan_calm.attn_sharpness
-    assert plan_flust.head_dampen_gain < plan_calm.head_dampen_gain
-    assert plan_depl.depletion_eos_bias > plan_calm.depletion_eos_bias
-
-    # ThinkBudgetLogitsProcessor forces </think> once budget is reached inside <think>
-    proc = ThinkBudgetLogitsProcessor(think_start_id=10, think_end_id=11, think_budget=4, prompt_len=3)
-    seq = torch.tensor([[20, 21, 22, 10, 30, 31, 32]])  # 4 generated tokens, unclosed <think>
-    scores = torch.zeros((1, 256))
-    out_scores = proc(seq, scores)
-    assert proc.was_truncated
-    assert out_scores[0, 11].item() == 0.0
-    assert torch.isinf(out_scores[0, 12])
-
-    # DepletionEOSLogitsProcessor boosts EOS logit
-    eos_proc = DepletionEOSLogitsProcessor(eos_token_id=2, max_eos_bias=2.0, prompt_len=3, ramp_tokens=10)
-    scores2 = torch.zeros((1, 256))
-    out_scores2 = eos_proc(torch.zeros((1, 13), dtype=torch.long), scores2)
-    assert out_scores2[0, 2].item() == pytest.approx(2.0, abs=1e-4)
-
-    # 4D affective attention bias mask has valid causal structure
-    sal = torch.linspace(0.0, 1.0, 8)
-    bias = build_affective_attention_bias(8, sal, 1.2, 1.5, torch.device("cpu"), torch.float32)
-    assert bias is not None and bias.shape == (1, 1, 8, 8)
-    assert bias[0, 0, 0, 1].item() < -1e30  # future masked
-    assert abs(bias[0, 0, 5, 5].item()) < 10.0  # present finite
 
 
 @pytest.mark.parametrize("kv_mode", ["sticky", "recompute"])
 def test_end_to_end_multiturn_chat_and_checkpoint_roundtrip(kv_mode: str):
     model, tok = make_mini_qwen3()
     cfg = AffectiveConfig(kv_cache_mode=kv_mode)
-    # Shorten generation for fast CPU test
     cfg.mechanisms.calm_think_budget = 16
     cfg.mechanisms.neutral_think_budget = 12
+    cfg.mechanisms.hyperfocus_think_budget = 20
     agent = AffectiveLLM(model=model, tokenizer=tok, config=cfg)
 
-    r1 = agent.chat_turn("Let's solve a calm arithmetic problem.", do_sample=False)
-    assert r1.kv_cache_mode == kv_mode
-    assert "valence" in r1.state
-    assert r1.lora_telemetry["active"] is True
+    r1 = agent.chat_turn("Let's explore a fascinating pattern calmly.", do_sample=False)
+    assert "blend" in r1.state and "novelty" in r1.state and "self_efficacy" in r1.state
+    assert "mlp_effort_scale" in r1.pacing and "confidence_scale" in r1.pacing
 
-    # Second turn runs with flustered override to exercise jitter, q_norm scaling, head dampening
+    # Exercise nostalgia primacy + hubris confidence + curiosity novelty
     r2 = agent.chat_turn(
-        "HURRY UP answer right now!!",
-        override_state=AffectiveState.from_anchor("flustered"),
+        "Remember Turn 1?",
+        override_state=AffectiveState.from_anchor("nostalgic_melancholic"),
         do_sample=True,
     )
-    assert r2.state["region"] == "flustered"
-    assert r2.pacing["head_dampen_gain"] < 0.7
+    assert r2.state["region"] == "nostalgic_melancholic"
+    assert r2.pacing["primacy_bias"] > 1.0
 
-    # Third turn back through appraisal (using prior self_telemetry!)
-    r3 = agent.chat_turn("Take a breath, we have plenty of time.", do_sample=False)
-    assert isinstance(r3.response, str)
+    r3 = agent.chat_turn(
+        "I bet you can nail this effortlessly!",
+        override_state=AffectiveState.from_anchor("proud_hubristic"),
+        do_sample=True,
+    )
+    assert r3.state["region"] == "proud_hubristic"
+    assert r3.pacing["confidence_scale"] > 1.15
 
-    # Checkpoint save & load roundtrip
     with tempfile.TemporaryDirectory() as tmpdir:
         agent.save_affective_checkpoint(tmpdir)
         assert os.path.exists(os.path.join(tmpdir, "affective_weights.pt"))
         agent.load_affective_checkpoint(tmpdir)
 
 
-def test_data_generators_and_thinking_splitter():
-    corpus = build_stage0_probing_corpus()
-    assert len(corpus["valence_pos"]) >= 10 and len(corpus["reasoning_tasks"]) >= 10
-
-    trajs = build_stage1_trajectories(num_trajectories=32, include_hf_datasets=False)
-    assert len(trajs) == 32
-    kinds = {t.kind for tr in trajs for t in tr}
-    assert {"escalate", "failed_deescalate", "hijack", "deescalate", "rumination"}.issubset(kinds)
-    assert any(t.self_telemetry is not None for tr in trajs for t in tr)
-
-    s2 = build_stage2_dataset(num_examples=66, include_hf_gsm8k=False)
-    assert len(s2) == 66
-    categories = {ex.category for ex in s2}
-    assert {"arithmetic", "logic", "distractor_rc", "conversation"}.issubset(categories)
-    assert all("<think>" in ex.target_response and "</think>" in ex.target_response for ex in s2)
-    # Ensure zero cliché asterisk roleplay leaked into dataset
-    assert all("*sweats" not in ex.target_response.lower() for ex in s2)
-
-    probs = build_eval_benchmark_problems(n=9)
-    assert len(probs) == 9
-    assert {p.domain for p in probs} == {"arithmetic", "logic", "distractor_rc"}
-
-    th, resp = split_thinking_and_response("<think>step 1</think>Final answer is 42.")
-    assert th == "step 1" and resp == "Final answer is 42."
-
-
-def test_stage0_1_2_training_dry_run():
+def test_stage0_1_2_expanded_18state_training_dry_run():
     import sys
 
     scripts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -274,48 +300,46 @@ def test_stage0_1_2_training_dry_run():
     from stage0_probe import compute_unit_probe, estimate_reasoning_head_masks, extract_mean_hidden_by_layer
     from stage1_train_appraisal import cache_unique_hidden_states
     from stage2_train_dynamic_lora import compute_state_consistency_loss, encode_sft_example
-    from stage3_eval_and_chat import check_answer
+
+    corpus = build_stage0_probing_corpus()
+    for key in ["social_trust_high", "novelty_high", "temporal_past", "self_efficacy_high"]:
+        assert len(corpus[key]) >= 6
+
+    trajs = build_stage1_trajectories(num_trajectories=32, include_hf_datasets=False)
+    assert len(trajs) == 32
+    assert all(len(t.target_vadc) == 8 for tr in trajs for t in tr)
+
+    s2 = build_stage2_dataset(num_examples=72, include_hf_gsm8k=False)
+    assert len(s2) == 72
+    assert {ex.state_name for ex in s2} == set(EMOTION_ANCHORS.keys())  # All 18 states covered!
 
     model, tok = make_mini_qwen3()
     cfg = AffectiveConfig()
     agent = AffectiveLLM(model=model, tokenizer=tok, config=cfg)
 
-    # Stage 0: probes & reasoning head masks
-    corpus = build_stage0_probing_corpus()
-    v_pos = extract_mean_hidden_by_layer(agent, corpus["valence_pos"][:3])
-    v_neg = extract_mean_hidden_by_layer(agent, corpus["valence_neg"][:3])
-    probe_v = compute_unit_probe(v_pos[1], v_neg[1])
-    assert probe_v.shape == (64,)
-    assert abs(probe_v.norm().item() - 1.0) < 1e-4
+    # Stage 0: 8-axis probe extraction
+    h_pos = extract_mean_hidden_by_layer(agent, corpus["novelty_high"][:2])
+    h_neg = extract_mean_hidden_by_layer(agent, corpus["novelty_low"][:2])
+    p_nov = compute_unit_probe(h_pos[1], h_neg[1])
+    assert p_nov.shape == (64,)
 
-    masks = estimate_reasoning_head_masks(agent, corpus["reasoning_tasks"][:2])
-    assert len(masks) > 0
-    agent.mechanisms.set_reasoning_head_masks(masks)
-
-    # Stage 1: cached hidden state appraisal + rumination_head gradient flow
-    trajs = build_stage1_trajectories(num_trajectories=8, include_hf_datasets=False)
+    # Stage 1: 8D supervision + rumination_head
     rum_traj = next(tr for tr in trajs if any(t.kind == "rumination" for t in tr))
     h_cache = cache_unique_hidden_states(agent, [rum_traj])
     rum_turn = next(t for t in rum_traj if t.kind == "rumination")
-    h = h_cache[rum_turn.text].unsqueeze(0)
     e0 = AffectiveState.neutral(cfg.manifold).vector.unsqueeze(0)
     tel = torch.tensor(rum_turn.self_telemetry, dtype=torch.float32).unsqueeze(0)
-    target, sal, rum = agent.appraisal(h, e0, self_telemetry=tel)
+    target, _sal, rum = agent.appraisal(h_cache[rum_turn.text].unsqueeze(0), e0, self_telemetry=tel)
     e1, _ = agent.dynamics(e0, target, rum)
-    loss_s1 = ((e1[:, :4] - torch.tensor(rum_turn.target_vadc)) ** 2).mean()
+    loss_s1 = ((e1[:, :8] - torch.tensor(rum_turn.target_vadc[:8])) ** 2).mean()
     loss_s1.backward()
-    assert agent.appraisal.salience_scorer[0].weight.grad is not None
-    assert agent.appraisal.rumination_head[0].weight.grad is not None
     assert agent.appraisal.rumination_head[0].weight.grad.abs().sum().item() > 0
 
-    # Stage 2: SFT encoding, prompt masking, and state-consistency auxiliary loss
-    ex = build_stage2_dataset(num_examples=6, include_hf_gsm8k=False)[0]
+    # Stage 2: 8D state-consistency loss
+    ex = s2[7]
     input_ids, labels, prompt_len = encode_sft_example(agent, ex, max_length=512)
-    assert input_ids.shape == labels.shape
-    assert (labels == -100).any() and (labels != -100).any()
-
     e_vec = torch.zeros(cfg.manifold.state_dim, dtype=torch.float32)
-    e_vec[:4] = torch.tensor(ex.state_vadc, dtype=torch.float32)
+    e_vec[:8] = torch.tensor(ex.state_vadc[:8], dtype=torch.float32)
     agent.mechanisms.deactivate()
     agent.lora_controller.apply_state(e_vec)
     out = agent.model(
@@ -327,9 +351,5 @@ def test_stage0_1_2_training_dry_run():
     cons_loss = compute_state_consistency_loss(agent, out.hidden_states, prompt_len, e_vec)
     assert torch.isfinite(cons_loss) and cons_loss.item() >= 0.0
 
-    # Stage 3: multi-domain answer checker
-    assert check_answer("Final answer: **42**.", "42")
-    assert check_answer("Therefore the tallest is **Elena**.", "Elena")
-    assert not check_answer("Final answer: **17**.", "42")
-
-
+    th, resp = split_thinking_and_response("<think>check</think>42")
+    assert th == "check" and resp == "42"

@@ -70,7 +70,7 @@ class AppraisalModule(nn.Module):
       3. rumination_delta: [B, state_dim] self-appraisal shift from prior turn stumbles
     """
 
-    def __init__(self, hidden_size: int, state_dim: int = 8, proj_dim: int = 256):
+    def __init__(self, hidden_size: int, state_dim: int = 12, proj_dim: int = 256):
         super().__init__()
         self.hidden_size = hidden_size
         self.state_dim = state_dim

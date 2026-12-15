@@ -352,7 +352,7 @@ def _find_submodule(root: nn.Module, target_name: str) -> Optional[nn.Module]:
 def inject_dynamic_lora(
     model: nn.Module,
     config: DynamicLoRAConfig,
-    state_dim: int = 8,
+    state_dim: int = 12,
 ) -> DynamicLoRAController:
     """Freeze base model and inject AffectiveBasisLoRALinear into upper transformer layers."""
     for p in model.parameters():
