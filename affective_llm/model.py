@@ -453,7 +453,7 @@ class AffectiveLLM:
         torch.save(payload, os.path.join(save_dir, "affective_weights.pt"))
 
     def load_affective_checkpoint(self, save_dir: str) -> None:
-        ckpt_path = os.path.join(save_dir, "affective_weights.pt")
+        ckpt_path = save_dir if os.path.isfile(save_dir) else os.path.join(save_dir, "affective_weights.pt")
         payload = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         if "appraisal" in payload:
             self.appraisal.load_state_dict(payload["appraisal"])

@@ -23,6 +23,19 @@ from affective_llm.mechanisms import (
     compute_pacing_plan,
 )
 from affective_llm.model import AffectiveLLM, TurnResult
+from affective_llm.native_arch import (
+    AffectiveAdaRMSNorm,
+    AffectiveDecoderLayerWrapper,
+    AffectiveDeltaFastMemory,
+    AffectiveHeadGateLinear,
+    AffectiveLimbicState,
+    AffectiveMLPGateLinear,
+    AffectivePhaseLMHead,
+    AffectiveQwen3ForCausalLM,
+    BilinearFastWeightLinear,
+    StochasticAttractorJumpModule,
+)
+from affective_llm.session_store import AffectiveSessionStore, SessionRecord
 
 __all__ = [
     "AffectiveConfig",
@@ -47,4 +60,16 @@ __all__ = [
     "AffectiveNoveltyRepetitionProcessor",
     "AffectiveLLM",
     "TurnResult",
+    "AffectiveLimbicState",
+    "BilinearFastWeightLinear",
+    "AffectiveAdaRMSNorm",
+    "AffectiveHeadGateLinear",
+    "AffectiveMLPGateLinear",
+    "AffectiveDeltaFastMemory",
+    "StochasticAttractorJumpModule",
+    "AffectiveDecoderLayerWrapper",
+    "AffectivePhaseLMHead",
+    "AffectiveQwen3ForCausalLM",
+    "AffectiveSessionStore",
+    "SessionRecord",
 ]
