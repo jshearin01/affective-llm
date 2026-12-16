@@ -23,8 +23,9 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -33,6 +34,20 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from affective_llm.appraisal import AppraisalModule, SelfTelemetry
 from affective_llm.config import AffectiveConfig, DynamicLoRAConfig, resolve_hardware_settings
+from affective_llm.decision import (
+    CandidateSuffixTrie,
+    DecisionQuestion,
+    DecisionResult,
+    QUESTION_TYPE_TO_IDX,
+    QuestionDecision,
+    build_question_decision,
+    format_decision_prompt,
+    format_question_suffix,
+    format_state_prefix,
+    kv_cache_seq_len,
+    question_from_dict,
+    select_and_clone_kv_cache,
+)
 from affective_llm.dynamic_lora import AffectiveHyperRouter, get_transformer_layers
 from affective_llm.manifold import AffectiveDynamics, AffectiveState
 from affective_llm.mechanisms import PacingPlan, build_affective_attention_bias, compute_pacing_plan
@@ -103,6 +118,19 @@ class AffectiveLimbicState:
             think_truncated=self.think_truncated[idx : idx + 1].detach().clone(),
         )
 
+    def index_select(self, indices: torch.Tensor) -> "AffectiveLimbicState":
+        """Select/repeat batch entries along dim 0 (used during suffix-trie & multi-question branching)."""
+        idx_e = indices.to(device=self.e_t.device)
+        return AffectiveLimbicState(
+            e_t=self.e_t.index_select(0, idx_e),
+            h_trigger=self.h_trigger.index_select(0, indices.to(device=self.h_trigger.device)),
+            fast_mem=self.fast_mem.index_select(0, indices.to(device=self.fast_mem.device)),
+            phase_counters=self.phase_counters.index_select(0, indices.to(device=self.phase_counters.device)).clone(),
+            self_telemetry=self.self_telemetry.index_select(0, indices.to(device=self.self_telemetry.device)),
+            jump_counts=self.jump_counts.index_select(0, indices.to(device=self.jump_counts.device)).clone(),
+            think_truncated=self.think_truncated.index_select(0, indices.to(device=self.think_truncated.device)).clone(),
+        )
+
     @classmethod
     def concat(cls, items: Sequence["AffectiveLimbicState"]) -> "AffectiveLimbicState":
         return cls(
@@ -156,6 +184,8 @@ class _ForwardRuntimeContext:
 
     active: bool = False
     update_limbic: bool = False
+    decision_mode: bool = False
+    enable_readout_jump: bool = False
     attention_mask: Optional[torch.Tensor] = None
     state: Optional[AffectiveLimbicState] = None
     plans: List[PacingPlan] | None = None
@@ -163,6 +193,10 @@ class _ForwardRuntimeContext:
     lora_gains: Optional[torch.Tensor] = None  # [B, L_hook]
     lora_w_rep: Optional[torch.Tensor] = None  # [B, L_hook, M*R] pre-scaled & rank-repeated for fast eval
     layer_to_pos: Optional[Dict[int, int]] = None
+    # Optional Variant B layered decision-only Basis-LoRA routing
+    decision_lora_weights: Optional[torch.Tensor] = None  # [B, L_dec, M_dec]
+    decision_lora_gains: Optional[torch.Tensor] = None  # [B, L_dec]
+    decision_layer_to_pos: Optional[Dict[int, int]] = None
     last_token_salience: Optional[torch.Tensor] = None  # [B, T]
     # Per-batch scalar tensors derived from plans [B]
     attn_sharpness: Optional[torch.Tensor] = None
@@ -225,69 +259,186 @@ class BilinearFastWeightLinear(nn.Module):
         for m in range(num_bases):
             nn.init.kaiming_uniform_(self.lora_A[m], a=math.sqrt(5))
 
+        # Optional Variant B layered decision-only Basis-LoRA (zero effect during chat!)
+        self.dec_lora_A: Optional[nn.Parameter] = None
+        self.dec_lora_B: Optional[nn.Parameter] = None
+        self.dec_num_bases: int = 0
+        self.dec_rank: int = 0
+        self.dec_scaling: float = 0.0
+        self.dec_dropout: nn.Module = nn.Identity()
+        self._dec_a_flat_cache: Optional[torch.Tensor] = None
+        self._dec_b_flat_cache: Optional[torch.Tensor] = None
+
+    def attach_decision_adapter(
+        self,
+        num_bases: int,
+        rank: int,
+        alpha: float,
+        dropout: float = 0.05,
+    ) -> None:
+        """Attach zero-initialized Variant B decision-only Basis-LoRA (lossless on init)."""
+        device = self.lora_A.device
+        dtype = self.lora_A.dtype
+        self.dec_num_bases = num_bases
+        self.dec_rank = rank
+        self.dec_scaling = alpha / float(rank)
+        self.dec_lora_A = nn.Parameter(torch.empty(num_bases, rank, self.in_features, device=device, dtype=dtype))
+        self.dec_lora_B = nn.Parameter(torch.zeros(num_bases, self.out_features, rank, device=device, dtype=dtype))
+        self.dec_dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+        for m in range(num_bases):
+            nn.init.kaiming_uniform_(self.dec_lora_A[m], a=math.sqrt(5))
+        self.invalidate_cache()
+
     def invalidate_cache(self) -> None:
         self._a_flat_cache = None
         self._b_flat_cache = None
+        self._dec_a_flat_cache = None
+        self._dec_b_flat_cache = None
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        base_out = self.base_layer(x)
-        ctx = self._ctx_ref
-        if not ctx.active or ctx.lora_weights is None or ctx.layer_to_pos is None:
-            return base_out
-        pos = ctx.layer_to_pos.get(self.layer_idx)
-        if pos is None:
-            return base_out
+    @staticmethod
+    def _basis_orthogonality_loss(lora_A: torch.Tensor, lora_B: torch.Tensor, num_bases: int) -> torch.Tensor:
+        a_flat = F.normalize(lora_A.float().reshape(num_bases, -1), dim=-1)
+        b_flat = F.normalize(lora_B.float().reshape(num_bases, -1), dim=-1)
+        gram_a = a_flat @ a_flat.T
+        gram_b = b_flat @ b_flat.T
+        eye = torch.eye(num_bases, device=gram_a.device, dtype=gram_a.dtype)
+        off_a = ((gram_a - eye) ** 2).mean()
+        off_b = ((gram_b - eye) ** 2).mean() if lora_B.float().norm() > 1e-6 else gram_a.new_zeros(())
+        return off_a + off_b
 
-        a_dev = self.lora_A.device
-        a_dt = self.lora_A.dtype
-        x_in = self.dropout(x)
+    def orthogonality_loss(self) -> torch.Tensor:
+        return self._basis_orthogonality_loss(self.lora_A, self.lora_B, self.num_bases)
+
+    def decision_orthogonality_loss(self) -> torch.Tensor:
+        if self.dec_lora_A is None or self.dec_lora_B is None:
+            return self.lora_A.new_zeros((), dtype=torch.float32)
+        return self._basis_orthogonality_loss(self.dec_lora_A, self.dec_lora_B, self.dec_num_bases)
+
+    def _compute_basis_delta(
+        self,
+        x: torch.Tensor,
+        lora_A: nn.Parameter,
+        lora_B: nn.Parameter,
+        num_bases: int,
+        rank: int,
+        scaling: float,
+        dropout_mod: nn.Module,
+        w: torch.Tensor,
+        g: torch.Tensor,
+        is_decision: bool = False,
+    ) -> torch.Tensor:
+        a_dev = lora_A.device
+        a_dt = lora_A.dtype
+        if w.device != a_dev or w.dtype != a_dt:
+            w = w.to(device=a_dev, dtype=a_dt)
+        if g.device != a_dev or g.dtype != a_dt:
+            g = g.to(device=a_dev, dtype=a_dt)
+
+        x_in = dropout_mod(x)
         if x_in.device != a_dev or x_in.dtype != a_dt:
             x_in = x_in.to(device=a_dev, dtype=a_dt)
 
         if self.training:
-            w = ctx.lora_weights[:, pos, :]
-            if w.device != a_dev or w.dtype != a_dt:
-                w = w.to(device=a_dev, dtype=a_dt)
-            g = ctx.lora_gains[:, pos]
-            if g.device != a_dev or g.dtype != a_dt:
-                g = g.to(device=a_dev, dtype=a_dt)
-            a_flat = self.lora_A.reshape(self.num_bases * self.rank, self.in_features)
-            mid = F.linear(x_in, a_flat).view(*x_in.shape[:-1], self.num_bases, self.rank)
-            if mid.ndim == 4:
-                mid_w = (mid * w[:, None, :, None]).reshape(mid.shape[0], mid.shape[1], self.num_bases * self.rank)
-                scale = self.scaling * g[:, None, None]
-            else:
-                mid_w = (mid * w[:, :, None]).reshape(mid.shape[0], self.num_bases * self.rank)
-                scale = self.scaling * g[:, None]
-            b_flat = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank)
-            delta = F.linear(mid_w, b_flat) * scale
+            a_flat = lora_A.reshape(num_bases * rank, self.in_features)
         else:
-            if self._a_flat_cache is None or self._a_flat_cache.device != a_dev or self._a_flat_cache.dtype != a_dt:
-                self._a_flat_cache = self.lora_A.reshape(self.num_bases * self.rank, self.in_features).contiguous()
-            if self._b_flat_cache is None or self._b_flat_cache.device != a_dev or self._b_flat_cache.dtype != a_dt:
-                self._b_flat_cache = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank).contiguous()
-            mid = F.linear(x_in, self._a_flat_cache)
-            if ctx.lora_w_rep is not None:
-                wr = ctx.lora_w_rep[:, pos, :]
-                if wr.device != a_dev or wr.dtype != a_dt:
-                    wr = wr.to(device=a_dev, dtype=a_dt)
-                mid_w = mid * (wr.unsqueeze(1) if mid.ndim == 3 else wr)
-                delta = F.linear(mid_w, self._b_flat_cache)
-            else:
-                w = ctx.lora_weights[:, pos, :].to(device=a_dev, dtype=a_dt)
-                g = ctx.lora_gains[:, pos].to(device=a_dev, dtype=a_dt)
-                mid_v = mid.view(*x_in.shape[:-1], self.num_bases, self.rank)
-                if mid_v.ndim == 4:
-                    mid_w = (mid_v * w[:, None, :, None]).reshape(mid_v.shape[0], mid_v.shape[1], self.num_bases * self.rank)
-                    scale = self.scaling * g[:, None, None]
-                else:
-                    mid_w = (mid_v * w[:, :, None]).reshape(mid_v.shape[0], self.num_bases * self.rank)
-                    scale = self.scaling * g[:, None]
-                delta = F.linear(mid_w, self._b_flat_cache) * scale
+            cache_attr = "_dec_a_flat_cache" if is_decision else "_a_flat_cache"
+            cached = getattr(self, cache_attr)
+            if cached is None or cached.device != a_dev or cached.dtype != a_dt:
+                cached = lora_A.reshape(num_bases * rank, self.in_features).contiguous()
+                setattr(self, cache_attr, cached)
+            a_flat = cached
+        mid = F.linear(x_in, a_flat).view(*x_in.shape[:-1], num_bases, rank)
 
-        if delta.device != base_out.device or delta.dtype != base_out.dtype:
-            delta = delta.to(device=base_out.device, dtype=base_out.dtype)
-        return base_out + delta
+        if mid.ndim == 4:
+            mid_w = (mid * w[:, None, :, None]).reshape(mid.shape[0], mid.shape[1], num_bases * rank)
+            scale = scaling * g[:, None, None]
+        else:
+            mid_w = (mid * w[:, :, None]).reshape(mid.shape[0], num_bases * rank)
+            scale = scaling * g[:, None]
+
+        if self.training:
+            b_flat = lora_B.permute(1, 0, 2).reshape(self.out_features, num_bases * rank)
+        else:
+            cache_attr = "_dec_b_flat_cache" if is_decision else "_b_flat_cache"
+            cached_b = getattr(self, cache_attr)
+            if cached_b is None or cached_b.device != lora_B.device or cached_b.dtype != lora_B.dtype:
+                cached_b = lora_B.permute(1, 0, 2).reshape(self.out_features, num_bases * rank).contiguous()
+                setattr(self, cache_attr, cached_b)
+            b_flat = cached_b
+
+        return F.linear(mid_w, b_flat) * scale
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        base_out = self.base_layer(x)
+        ctx = self._ctx_ref
+        if not ctx.active:
+            return base_out
+
+        out = base_out
+        if ctx.lora_weights is not None and ctx.layer_to_pos is not None:
+            pos = ctx.layer_to_pos.get(self.layer_idx)
+            if pos is not None:
+                if not self.training and ctx.lora_w_rep is not None:
+                    a_dev = self.lora_A.device
+                    a_dt = self.lora_A.dtype
+                    x_in = self.dropout(x)
+                    if x_in.device != a_dev or x_in.dtype != a_dt:
+                        x_in = x_in.to(device=a_dev, dtype=a_dt)
+                    if self._a_flat_cache is None or self._a_flat_cache.device != a_dev or self._a_flat_cache.dtype != a_dt:
+                        self._a_flat_cache = self.lora_A.reshape(self.num_bases * self.rank, self.in_features).contiguous()
+                    if self._b_flat_cache is None or self._b_flat_cache.device != self.lora_B.device or self._b_flat_cache.dtype != self.lora_B.dtype:
+                        self._b_flat_cache = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank).contiguous()
+                    mid = F.linear(x_in, self._a_flat_cache)
+                    wr = ctx.lora_w_rep[:, pos, :]
+                    if wr.device != a_dev or wr.dtype != a_dt:
+                        wr = wr.to(device=a_dev, dtype=a_dt)
+                    mid_w = mid * (wr.unsqueeze(1) if mid.ndim == 3 else wr)
+                    delta = F.linear(mid_w, self._b_flat_cache)
+                else:
+                    delta = self._compute_basis_delta(
+                        x=x,
+                        lora_A=self.lora_A,
+                        lora_B=self.lora_B,
+                        num_bases=self.num_bases,
+                        rank=self.rank,
+                        scaling=self.scaling,
+                        dropout_mod=self.dropout,
+                        w=ctx.lora_weights[:, pos, :],
+                        g=ctx.lora_gains[:, pos],
+                        is_decision=False,
+                    )
+                if delta.device != out.device or delta.dtype != out.dtype:
+                    delta = delta.to(device=out.device, dtype=out.dtype)
+                out = out + delta
+
+        # Variant B: layered decision-only Basis-LoRA activates strictly in decision_mode
+        if (
+            ctx.decision_mode
+            and self.dec_lora_A is not None
+            and self.dec_lora_B is not None
+            and ctx.decision_lora_weights is not None
+            and ctx.decision_lora_gains is not None
+            and ctx.decision_layer_to_pos is not None
+        ):
+            dpos = ctx.decision_layer_to_pos.get(self.layer_idx)
+            if dpos is not None:
+                dec_delta = self._compute_basis_delta(
+                    x=x,
+                    lora_A=self.dec_lora_A,
+                    lora_B=self.dec_lora_B,
+                    num_bases=self.dec_num_bases,
+                    rank=self.dec_rank,
+                    scaling=self.dec_scaling,
+                    dropout_mod=self.dec_dropout,
+                    w=ctx.decision_lora_weights[:, dpos, :],
+                    g=ctx.decision_lora_gains[:, dpos],
+                    is_decision=True,
+                )
+                if dec_delta.device != out.device or dec_delta.dtype != out.dtype:
+                    dec_delta = dec_delta.to(device=out.device, dtype=out.dtype)
+                out = out + dec_delta
+
+        return out
 
 
 class AffectiveAdaRMSNorm(nn.Module):
@@ -445,9 +596,14 @@ class StochasticAttractorJumpModule(nn.Module):
             return hidden
         h_f = hidden.float()
         bsz, seq, dim = h_f.shape
-        # Preserve clean prefill KV-cache (apply stochastic jitter/jumps only on decode steps, matching MechanismsController)
-        if seq != 1:
+        # Preserve clean prefill KV-cache: apply stochastic jitter/jumps on decode steps (seq == 1),
+        # or on the final readout token during System-1 decision passes when enable_readout_jump is set.
+        readout_last_only = bool(ctx.decision_mode and ctx.enable_readout_jump and seq > 1)
+        if seq != 1 and not readout_last_only:
             return hidden
+
+        target = h_f[:, -1:, :] if readout_last_only else h_f
+        t_len = target.shape[1]
 
         device = h_f.device
         basis = self.subspace_basis.to(device=device, dtype=torch.float32)  # [D, K]
@@ -455,19 +611,19 @@ class StochasticAttractorJumpModule(nn.Module):
         jit = ctx.jitter_scale.to(device=device, dtype=torch.float32)  # [B]
         drift = ctx.creative_drift_scale.to(device=device, dtype=torch.float32)  # [B]
         jprob = ctx.jump_prob.to(device=device, dtype=torch.float32)  # [B]
-        rms = h_f.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-4)  # [B, 1, 1]
+        rms = target.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-4)  # [B, 1, 1]
 
         # 1. Fluster panic PCA jitter
         if (jit > 1e-6).any():
-            z = torch.randn(bsz, seq, basis.shape[1], device=device, dtype=torch.float32)
+            z = torch.randn(bsz, t_len, basis.shape[1], device=device, dtype=torch.float32)
             noise = torch.matmul(z, basis.t()) / math.sqrt(basis.shape[1])
-            h_f = h_f + noise * (jit[:, None, None] * rms)
+            target = target + noise * (jit[:, None, None] * rms)
 
         # 2. Creative associative drift (awe / playful / curious)
         if (drift > 1e-6).any():
-            z_c = torch.randn(bsz, seq, basis.shape[1], device=device, dtype=torch.float32)
+            z_c = torch.randn(bsz, t_len, basis.shape[1], device=device, dtype=torch.float32)
             noise_c = torch.matmul(z_c, basis.t()) / math.sqrt(basis.shape[1])
-            h_f = h_f + noise_c * (drift[:, None, None] * rms)
+            target = target + noise_c * (drift[:, None, None] * rms)
 
         # 3. Discrete fluster attractor jumps toward S_t.h_trigger (exact parity with MechanismsController!)
         if (jprob > 1e-6).any():
@@ -477,15 +633,17 @@ class StochasticAttractorJumpModule(nn.Module):
             fire = (draws < jprob) & has_trig  # [B]
             if fire.any():
                 trig_norm = F.normalize(trig, dim=-1)  # [B, D]
-                h_l2 = h_f[:, -1, :].norm(dim=-1, keepdim=True).clamp(min=1e-4)  # [B, 1]
+                last_vec = target[:, -1, :]
+                h_l2 = last_vec.norm(dim=-1, keepdim=True).clamp(min=1e-4)  # [B, 1]
                 jump_vec = trig_norm * h_l2 * 0.35  # [B, D]
                 alpha = self.jump_blend_alpha
-                blended = h_f[:, -1, :] + alpha * (jump_vec - h_f[:, -1, :] * alpha)
-                h_f = h_f.clone()
-                h_f[fire, -1, :] = blended[fire]
+                blended = last_vec + alpha * (jump_vec - last_vec * alpha)
+                new_last = torch.where(fire[:, None], blended, last_vec).unsqueeze(1)
+                target = new_last if t_len == 1 else torch.cat([target[:, :-1, :], new_last], dim=1)
                 ctx.state.jump_counts[fire] += 1
 
-        return h_f.to(dtype=hidden.dtype)
+        out_f = torch.cat([h_f[:, :-1, :], target], dim=1) if readout_last_only else target
+        return out_f.to(dtype=hidden.dtype)
 
 
 class AffectiveDecoderLayerWrapper(nn.Module):
@@ -849,6 +1007,97 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         self._standalone_state: Optional[AffectiveLimbicState] = None
         self._standalone_history: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt}]
 
+        # F. System-1 Decision Model Calibration & Optional Layered Decision Adapter (Variant B)
+        init_log_temp = math.log(max(0.15, float(config.decision.default_temperature)))
+        self.decision_log_temperatures = nn.Parameter(
+            torch.full((3,), init_log_temp, device=ref_dev, dtype=torch.float32)
+        )
+        self.decision_router: Optional[AffectiveHyperRouter] = None
+        self.decision_hooked_layer_indices: List[int] = []
+        self.decision_layer_to_pos: Dict[int, int] = {}
+        if config.decision.decision_adapter_enabled:
+            self.enable_decision_adapter()
+
+    @property
+    def decision_adapter_active(self) -> bool:
+        return self.decision_router is not None
+
+    def enable_decision_adapter(
+        self,
+        num_bases: Optional[int] = None,
+        rank: Optional[int] = None,
+        alpha: Optional[float] = None,
+        router_hidden_dim: Optional[int] = None,
+        dropout: float = 0.05,
+    ) -> None:
+        """Attach Variant B layered decision-only Basis-LoRA + router on top of v0.3 weights.
+
+        Zero-initialized so decision outputs match v0.3 identically before fine-tuning, and
+        completely bypassed during chat (decision_mode=False) for zero chat regression.
+        """
+        dcfg = self.config.decision
+        n_bases = num_bases if num_bases is not None else dcfg.decision_adapter_num_bases
+        r = rank if rank is not None else dcfg.decision_adapter_rank
+        a = alpha if alpha is not None else dcfg.decision_adapter_alpha
+        r_hid = router_hidden_dim if router_hidden_dim is not None else dcfg.decision_adapter_router_hidden_dim
+
+        start_idx = int(self.num_layers * dcfg.decision_adapter_start_layer_fraction)
+        dec_layers: List[int] = []
+        for idx in self.hooked_layer_indices:
+            if idx < start_idx:
+                continue
+            mods = self.bilinear_modules.get(idx, [])
+            if mods:
+                for mod in mods:
+                    mod.attach_decision_adapter(num_bases=n_bases, rank=r, alpha=a, dropout=dropout)
+                dec_layers.append(idx)
+
+        self.decision_hooked_layer_indices = sorted(dec_layers)
+        self.decision_layer_to_pos = {idx: pos for pos, idx in enumerate(self.decision_hooked_layer_indices)}
+        self.decision_router = AffectiveHyperRouter(
+            state_dim=self.config.manifold.state_dim,
+            num_hooked_layers=len(self.decision_hooked_layer_indices),
+            num_bases=n_bases,
+            hidden_dim=r_hid,
+        ).to(device=self.device, dtype=torch.float32)
+
+    def unified_lora_parameters(self) -> List[nn.Parameter]:
+        """Trainable parameters for Variant A (unified chat + decision checkpoint)."""
+        params: List[nn.Parameter] = list(self.router.parameters())
+        for mods in self.bilinear_modules.values():
+            for mod in mods:
+                params.extend([mod.lora_A, mod.lora_B])
+        params.append(self.decision_log_temperatures)
+        return params
+
+    def decision_adapter_parameters(self) -> List[nn.Parameter]:
+        """Trainable parameters for Variant B (layered decision-only adapter on frozen v0.3)."""
+        if self.decision_router is None:
+            raise RuntimeError("Decision adapter is not enabled. Call enable_decision_adapter() first.")
+        params: List[nn.Parameter] = list(self.decision_router.parameters())
+        for idx in self.decision_hooked_layer_indices:
+            for mod in self.bilinear_modules.get(idx, []):
+                if mod.dec_lora_A is not None and mod.dec_lora_B is not None:
+                    params.extend([mod.dec_lora_A, mod.dec_lora_B])
+        params.append(self.decision_log_temperatures)
+        return params
+
+    def orthogonality_loss(self, decision_only: bool = False) -> torch.Tensor:
+        """Mean basis orthogonality regularizer across hooked fast-weight modules."""
+        losses: List[torch.Tensor] = []
+        target_layers = self.decision_hooked_layer_indices if decision_only else self.hooked_layer_indices
+        for idx in target_layers:
+            for mod in self.bilinear_modules.get(idx, []):
+                losses.append(mod.decision_orthogonality_loss() if decision_only else mod.orthogonality_loss())
+        if not losses:
+            return torch.tensor(0.0, device=self.device, dtype=torch.float32)
+        return torch.stack(losses).mean()
+
+    def decision_temperature(self, question_type: str = "choice") -> torch.Tensor:
+        """Positive learned calibration temperature for a given decision question type."""
+        idx = QUESTION_TYPE_TO_IDX.get(question_type, 0)
+        return torch.exp(self.decision_log_temperatures[idx]).clamp(min=0.15, max=5.0)
+
     def _resolve_special(self, token_str: str) -> Optional[int]:
         if hasattr(self.tokenizer, "convert_tokens_to_ids"):
             tid = self.tokenizer.convert_tokens_to_ids(token_str)
@@ -899,6 +1148,16 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             .contiguous()
         )
         self._ctx.layer_to_pos = self.layer_to_pos
+        if self.decision_router is not None and self._ctx.decision_mode:
+            dec_w, dec_g = self.decision_router(e_t)
+            self._ctx.decision_lora_weights = dec_w.to(device=dev, dtype=adapter_dt)
+            self._ctx.decision_lora_gains = dec_g.to(device=dev, dtype=adapter_dt)
+            self._ctx.decision_layer_to_pos = self.decision_layer_to_pos
+        else:
+            self._ctx.decision_lora_weights = None
+            self._ctx.decision_lora_gains = None
+            self._ctx.decision_layer_to_pos = None
+
         self._ctx.attn_sharpness = torch.tensor([p.attn_sharpness for p in plans], device=dev, dtype=adapter_dt)
         self._ctx.head_gain = torch.tensor([p.head_dampen_gain for p in plans], device=dev, dtype=adapter_dt)
         self._ctx.mlp_scale = torch.tensor([p.mlp_effort_scale for p in plans], device=dev, dtype=adapter_dt)
@@ -945,6 +1204,9 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         update_limbic_state: bool = False,
         use_cache: bool = True,
         skip_routing_refresh: bool = False,
+        decision_mode: bool = False,
+        enable_readout_jump: Optional[bool] = None,
+        skip_affective_modulation: bool = False,
     ) -> AffectiveNativeOutput:
         """Native LG-FWT forward pass: zero hooks, zero external processors, batch-capable."""
         bsz = input_ids.shape[0]
@@ -953,12 +1215,26 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             if affective_state is not None
             else AffectiveLimbicState.init_neutral(bsz, self.config, self.hidden_size, self.mem_dim, self.device)
         )
-        self._ctx.active = True
-        self._ctx.update_limbic = update_limbic_state
-        self._ctx.attention_mask = attention_mask
-        self._ctx.state = st
-        if not skip_routing_refresh or self._ctx.lora_weights is None:
-            self._populate_routing_from_state(st)
+        if skip_affective_modulation:
+            self._ctx.active = False
+            self._ctx.update_limbic = False
+            self._ctx.decision_mode = False
+            self._ctx.enable_readout_jump = False
+            self._ctx.attention_mask = attention_mask
+            self._ctx.state = st
+        else:
+            self._ctx.active = True
+            self._ctx.update_limbic = update_limbic_state
+            self._ctx.decision_mode = decision_mode
+            self._ctx.enable_readout_jump = (
+                self.config.decision.enable_readout_jump
+                if enable_readout_jump is None
+                else bool(enable_readout_jump)
+            )
+            self._ctx.attention_mask = attention_mask
+            self._ctx.state = st
+            if not skip_routing_refresh or self._ctx.lora_weights is None:
+                self._populate_routing_from_state(st)
 
         try:
             fwd_kwargs: Dict[str, Any] = {
@@ -971,11 +1247,21 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 fwd_kwargs["position_ids"] = position_ids
             out = self.base_model(**fwd_kwargs)
         finally:
-            plans = list(self._ctx.plans or [])
-            w_tel = self._ctx.lora_weights.detach() if self._ctx.lora_weights is not None else None
-            g_tel = self._ctx.lora_gains.detach() if self._ctx.lora_gains is not None else None
+            plans = list(self._ctx.plans or []) if not skip_affective_modulation else []
+            w_tel = (
+                self._ctx.lora_weights.detach()
+                if (not skip_affective_modulation and self._ctx.lora_weights is not None)
+                else None
+            )
+            g_tel = (
+                self._ctx.lora_gains.detach()
+                if (not skip_affective_modulation and self._ctx.lora_gains is not None)
+                else None
+            )
             self._ctx.active = False
             self._ctx.update_limbic = False
+            self._ctx.decision_mode = False
+            self._ctx.enable_readout_jump = False
 
         tel_list: List[Dict[str, Any]] = []
         for b in range(bsz):
@@ -985,6 +1271,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                     "mean_basis_weights": [round(float(x), 3) for x in w_tel[b].mean(dim=0).tolist()],
                     "mean_layer_gain": round(float(g_tel[b].mean().item()), 3),
                     "num_hooked_layers": len(self.hooked_layer_indices),
+                    "decision_adapter_active": bool(decision_mode and self.decision_router is not None),
                 })
             else:
                 tel_list.append({"active": False})
@@ -1484,12 +1771,533 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         )
 
     # ------------------------------------------------------------------
+    # System-1 Affective Decision Model API (Zero Text Generation!)
+    # ------------------------------------------------------------------
+
+    def score_decision_candidates(
+        self,
+        prompts: List[str],
+        affective_state: AffectiveLimbicState,
+        num_options: int,
+        question_type: str = "choice",
+        shared_past_kv: Any = None,
+        shared_prefix_mask: Optional[torch.Tensor] = None,
+        enable_readout_jump: Optional[bool] = None,
+        apply_confidence_scale: bool = True,
+        apply_learned_temperature: bool = True,
+        skip_affective_modulation: bool = False,
+        max_length: int = 2048,
+    ) -> Tuple[torch.Tensor, torch.Tensor, List[PacingPlan], List[Dict[str, Any]]]:
+        """Differentiable prefix-free suffix-trie scoring over candidate identifiers (`1]`..`K]`).
+
+        Runs one prefill pass (or appends suffixes onto a cloned shared-state KV-cache) followed
+        by at most max_len(identifier) batched 1-token forward steps over the suffix trie.
+        Returns:
+            candidate_log_probs: [B, K] calibrated log-scores over the K options
+            prefill_logits: [B, T_prefill, V] (useful for auxiliary KL anchoring)
+            pacing_plans: list of PacingPlan per batch item
+            lora_telemetry: list of telemetry dicts per batch item
+        """
+        bsz = len(prompts)
+        assert affective_state.batch_size == bsz
+
+        if shared_past_kv is not None:
+            assert shared_prefix_mask is not None
+            prefix_len = kv_cache_seq_len(shared_past_kv)
+            suffix_ids, suffix_mask = self._tokenize_batch(prompts, max_length=max_length, pad_left=False)
+            full_mask = torch.cat([shared_prefix_mask.to(device=self.device, dtype=suffix_mask.dtype), suffix_mask], dim=1)
+            prefix_valid = shared_prefix_mask.to(device=self.device).long().sum(dim=-1, keepdim=True)
+            suffix_pos = (prefix_valid + suffix_mask.long().cumsum(dim=-1) - 1).clamp(min=0)
+            cloned_kv = select_and_clone_kv_cache(shared_past_kv, torch.arange(bsz, device=self.device, dtype=torch.long))
+            prefill_out = self.forward(
+                input_ids=suffix_ids,
+                attention_mask=full_mask,
+                position_ids=suffix_pos,
+                past_key_values=cloned_kv,
+                affective_state=affective_state,
+                update_limbic_state=False,
+                use_cache=True,
+                decision_mode=True,
+                enable_readout_jump=enable_readout_jump,
+                skip_affective_modulation=skip_affective_modulation,
+            )
+            _ = prefix_len
+        else:
+            input_ids, full_mask = self._tokenize_batch(prompts, max_length=max_length, pad_left=True)
+            prefill_pos = (full_mask.long().cumsum(dim=-1) - 1).masked_fill(full_mask == 0, 0)
+            prefill_out = self.forward(
+                input_ids=input_ids,
+                attention_mask=full_mask,
+                position_ids=prefill_pos,
+                past_key_values=None,
+                affective_state=affective_state,
+                update_limbic_state=False,
+                use_cache=True,
+                decision_mode=True,
+                enable_readout_jump=enable_readout_jump,
+                skip_affective_modulation=skip_affective_modulation,
+            )
+
+        trie = CandidateSuffixTrie(
+            num_options=num_options,
+            tokenizer=self.tokenizer,
+            suffix_close=self.config.decision.suffix_close,
+        )
+        results_per_batch: List[List[Optional[torch.Tensor]]] = [[None] * num_options for _ in range(bsz)]
+
+        cur_logits = prefill_out.logits[:, -1, :]  # [B, V]
+        cur_kv = prefill_out.past_key_values
+        cur_attn_mask = full_mask
+        cur_state = affective_state
+        cur_batch_ids = torch.arange(bsz, device=self.device, dtype=torch.long)
+        cur_nodes = [trie.root for _ in range(bsz)]
+        cur_lp = torch.zeros(bsz, device=self.device, dtype=torch.float32)
+
+        while cur_nodes:
+            step_log_probs = F.log_softmax(cur_logits.float(), dim=-1)  # [N_cur, V]
+            next_parent_rows: List[int] = []
+            next_batch_ids: List[int] = []
+            next_tok_ids: List[int] = []
+            next_nodes = []
+            next_lps: List[torch.Tensor] = []
+
+            for row_idx, node in enumerate(cur_nodes):
+                b_orig = int(cur_batch_ids[row_idx].item())
+                for tok_id, child in node.children.items():
+                    lp = cur_lp[row_idx] + step_log_probs[row_idx, tok_id]
+                    if child.option_idx is not None:
+                        results_per_batch[b_orig][child.option_idx] = lp
+                    if child.children:
+                        next_parent_rows.append(row_idx)
+                        next_batch_ids.append(b_orig)
+                        next_tok_ids.append(tok_id)
+                        next_nodes.append(child)
+                        next_lps.append(lp)
+
+            if not next_nodes:
+                break
+
+            parent_idx_t = torch.tensor(next_parent_rows, device=self.device, dtype=torch.long)
+            next_kv = select_and_clone_kv_cache(cur_kv, parent_idx_t)
+            next_state = cur_state.index_select(parent_idx_t)
+            parent_mask = cur_attn_mask.index_select(0, parent_idx_t)
+            next_attn_mask = torch.cat(
+                [parent_mask, torch.ones((len(next_nodes), 1), device=self.device, dtype=parent_mask.dtype)],
+                dim=1,
+            )
+            next_pos = (next_attn_mask.long().sum(dim=-1, keepdim=True) - 1).clamp(min=0)
+            next_input_ids = torch.tensor(next_tok_ids, device=self.device, dtype=torch.long).unsqueeze(1)
+
+            step_out = self.forward(
+                input_ids=next_input_ids,
+                attention_mask=next_attn_mask,
+                position_ids=next_pos,
+                past_key_values=next_kv,
+                affective_state=next_state,
+                update_limbic_state=False,
+                use_cache=True,
+                skip_routing_refresh=False,
+                decision_mode=True,
+                enable_readout_jump=False,  # Jump fires once on readout prefill, not per-branch
+                skip_affective_modulation=skip_affective_modulation,
+            )
+            cur_logits = step_out.logits[:, -1, :]
+            cur_kv = step_out.past_key_values
+            cur_attn_mask = next_attn_mask
+            cur_state = next_state
+            cur_nodes = next_nodes
+            cur_batch_ids = torch.tensor(next_batch_ids, device=self.device, dtype=torch.long)
+            cur_lp = torch.stack(next_lps, dim=0)
+
+        rows: List[torch.Tensor] = []
+        for b in range(bsz):
+            for k in range(num_options):
+                if results_per_batch[b][k] is None:
+                    raise RuntimeError(f"Suffix trie failed to score option {k + 1} for batch item {b}.")
+            rows.append(torch.stack([t for t in results_per_batch[b] if t is not None], dim=0))
+        cand_lp = torch.stack(rows, dim=0)  # [B, K]
+
+        if apply_confidence_scale and not skip_affective_modulation and prefill_out.pacing_plans:
+            conf = torch.tensor(
+                [p.confidence_scale for p in prefill_out.pacing_plans],
+                device=cand_lp.device,
+                dtype=torch.float32,
+            )
+            cand_lp = cand_lp * conf[:, None]
+
+        if apply_learned_temperature and not skip_affective_modulation:
+            temp = self.decision_temperature(question_type).to(device=cand_lp.device, dtype=torch.float32)
+            cand_lp = cand_lp / temp
+
+        return cand_lp, prefill_out.logits, prefill_out.pacing_plans, prefill_out.lora_telemetry
+
+    @torch.no_grad()
+    def decide(
+        self,
+        state: str,
+        questions: Sequence[Union[DecisionQuestion, Dict[str, Any]]],
+        trigger_message: Optional[str] = None,
+        include_trigger_in_context: Optional[bool] = None,
+        affective_state: Optional[AffectiveLimbicState] = None,
+        do_sample: bool = False,
+        system_instruction: Optional[str] = None,
+        max_length: int = 2048,
+    ) -> DecisionResult:
+        """Two-phase decoupled System-1 decision call (0 generated tokens).
+
+        Phase 1 (optional): If `trigger_message` is provided, appraise ONLY `trigger_message`
+        to update e_t, h_trigger, fast_mem F_t, and all dynamic LoRA / mechanistic gates.
+        Phase 2: Prefill `state` ONCE into a shared KV-cache (excluding `trigger_message` unless
+        `include_trigger_in_context=True`), then evaluate all `questions` cleanly with
+        `update_limbic_state=False` via the prefix-free suffix trie.
+        """
+        t0 = time.perf_counter()
+        parsed_questions = [
+            question_from_dict(q, default_id=f"q{i}") for i, q in enumerate(questions)
+        ]
+        if not parsed_questions:
+            raise ValueError("decide() requires at least one question.")
+
+        inc_trigger = (
+            self.config.decision.include_trigger_in_context_default
+            if include_trigger_in_context is None
+            else bool(include_trigger_in_context)
+        )
+
+        if affective_state is None:
+            if self._standalone_state is None:
+                self.reset_session()
+            assert self._standalone_state is not None
+            st = self._standalone_state
+        else:
+            st = affective_state
+
+        assert st.batch_size == 1, "decide() expects batch_size == 1 (use decide_batch() for B > 1)."
+        st.reset_turn_counters()
+
+        # Phase 1: Decoupled appraisal of trigger_message ONLY
+        trigger_appraised = False
+        if trigger_message is not None and trigger_message.strip():
+            msg_ids, msg_mask = self._tokenize_batch([trigger_message], max_length=512, pad_left=False)
+            self.forward(
+                input_ids=msg_ids,
+                attention_mask=msg_mask,
+                affective_state=st,
+                update_limbic_state=True,
+                use_cache=False,
+            )
+            trigger_appraised = True
+
+        # Phase 2: Prefill shared context prefix ONCE (decision prompt never mutates e_t!)
+        prefix_str = format_state_prefix(
+            state_context=state,
+            trigger_message=trigger_message,
+            include_trigger_in_context=inc_trigger,
+            system_instruction=system_instruction,
+        )
+        prefix_ids, prefix_mask = self._tokenize_batch([prefix_str], max_length=max_length, pad_left=False)
+        prefix_pos = torch.arange(prefix_ids.shape[1], device=self.device, dtype=torch.long).unsqueeze(0)
+        prefix_out = self.forward(
+            input_ids=prefix_ids,
+            attention_mask=prefix_mask,
+            position_ids=prefix_pos,
+            past_key_values=None,
+            affective_state=st,
+            update_limbic_state=False,
+            use_cache=True,
+            decision_mode=True,
+            enable_readout_jump=False,  # Jump fires per-question on the decision readout token
+        )
+        shared_kv = prefix_out.past_key_values
+        plan = prefix_out.pacing_plans[0]
+        lora_tel = prefix_out.lora_telemetry[0]
+
+        decisions: List[QuestionDecision] = []
+        for q in parsed_questions:
+            suffix_str = format_question_suffix(q, answer_prefix=self.config.decision.answer_prefix)
+            cand_lp, _, _, _ = self.score_decision_candidates(
+                prompts=[suffix_str],
+                affective_state=st,
+                num_options=len(q.candidate_labels),
+                question_type=q.type,
+                shared_past_kv=shared_kv,
+                shared_prefix_mask=prefix_mask,
+                enable_readout_jump=self.config.decision.enable_readout_jump,
+                apply_confidence_scale=True,
+                apply_learned_temperature=True,
+                max_length=max_length,
+            )
+            decisions.append(
+                build_question_decision(
+                    question=q,
+                    candidate_log_probs=cand_lp[0],
+                    do_sample=do_sample,
+                    sampling_temperature=plan.temperature,
+                )
+            )
+
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        return DecisionResult(
+            decisions=decisions,
+            state=AffectiveState(vector=st.e_t[0]).to_dict(),
+            pacing=plan.to_dict(),
+            lora_telemetry=lora_tel,
+            decision_adapter_active=self.decision_adapter_active,
+            latent_jumps=int(st.jump_counts[0].item()),
+            trigger_appraised=trigger_appraised,
+            include_trigger_in_context=inc_trigger,
+            latency_ms=latency_ms,
+        )
+
+    @torch.no_grad()
+    def decide_batch(
+        self,
+        items: Sequence[Dict[str, Any]],
+        affective_state: AffectiveLimbicState,
+        max_length: int = 2048,
+    ) -> Tuple[List[DecisionResult], AffectiveLimbicState]:
+        """Heterogeneous multi-user batched System-1 decision execution (B >= 1).
+
+        Runs ONE fused batched appraisal pass across all items carrying a `trigger_message`,
+        then evaluates each item's questions under its own distinct mood state. When all items
+        in the batch share the same single-question option count & type, runs ONE fused
+        batched forward + suffix-trie pass across all B users simultaneously!
+        """
+        t0 = time.perf_counter()
+        bsz = len(items)
+        assert affective_state.batch_size == bsz
+        affective_state.reset_turn_counters()
+
+        # Phase 1: Fused batched appraisal for all items providing a trigger_message
+        trig_indices: List[int] = []
+        trig_texts: List[str] = []
+        for idx, it in enumerate(items):
+            tm = it.get("trigger_message")
+            if tm is not None and str(tm).strip():
+                trig_indices.append(idx)
+                trig_texts.append(str(tm))
+
+        if trig_indices:
+            idx_t = torch.tensor(trig_indices, device=self.device, dtype=torch.long)
+            sub_st = affective_state.index_select(idx_t)
+            msg_ids, msg_mask = self._tokenize_batch(trig_texts, max_length=512, pad_left=False)
+            self.forward(
+                input_ids=msg_ids,
+                attention_mask=msg_mask,
+                affective_state=sub_st,
+                update_limbic_state=True,
+                use_cache=False,
+            )
+            for sub_i, orig_i in enumerate(trig_indices):
+                affective_state.e_t[orig_i] = sub_st.e_t[sub_i]
+                affective_state.h_trigger[orig_i] = sub_st.h_trigger[sub_i]
+                affective_state.fast_mem[orig_i] = sub_st.fast_mem[sub_i]
+
+        parsed_per_item = [
+            [question_from_dict(q, default_id=f"q{qi}") for qi, q in enumerate(it["questions"])]
+            for it in items
+        ]
+
+        # Fast fused GPU batch path when every item asks 1 question of the same type & K
+        can_fuse = (
+            bsz > 1
+            and all(len(qs) == 1 for qs in parsed_per_item)
+            and len({(qs[0].type, len(qs[0].candidate_labels)) for qs in parsed_per_item}) == 1
+        )
+        if can_fuse:
+            q0 = parsed_per_item[0][0]
+            prompts: List[str] = []
+            inc_flags: List[bool] = []
+            for it, qs in zip(items, parsed_per_item):
+                inc = (
+                    self.config.decision.include_trigger_in_context_default
+                    if it.get("include_trigger_in_context") is None
+                    else bool(it["include_trigger_in_context"])
+                )
+                inc_flags.append(inc)
+                prompts.append(
+                    format_decision_prompt(
+                        state_context=str(it["state"]),
+                        question=qs[0],
+                        trigger_message=it.get("trigger_message"),
+                        include_trigger_in_context=inc,
+                        answer_prefix=self.config.decision.answer_prefix,
+                        system_instruction=it.get("system_instruction"),
+                    )
+                )
+            cand_lp, _, plans, lora_tels = self.score_decision_candidates(
+                prompts=prompts,
+                affective_state=affective_state,
+                num_options=len(q0.candidate_labels),
+                question_type=q0.type,
+                enable_readout_jump=self.config.decision.enable_readout_jump,
+                apply_confidence_scale=True,
+                apply_learned_temperature=True,
+                max_length=max_length,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            out_results: List[DecisionResult] = []
+            for i, (it, qs) in enumerate(zip(items, parsed_per_item)):
+                qd = build_question_decision(
+                    question=qs[0],
+                    candidate_log_probs=cand_lp[i],
+                    do_sample=bool(it.get("do_sample", False)),
+                    sampling_temperature=plans[i].temperature,
+                )
+                out_results.append(
+                    DecisionResult(
+                        decisions=[qd],
+                        state=AffectiveState(vector=affective_state.e_t[i]).to_dict(),
+                        pacing=plans[i].to_dict(),
+                        lora_telemetry=lora_tels[i],
+                        decision_adapter_active=self.decision_adapter_active,
+                        latent_jumps=int(affective_state.jump_counts[i].item()),
+                        trigger_appraised=(i in trig_indices),
+                        include_trigger_in_context=inc_flags[i],
+                        latency_ms=elapsed_ms,
+                    )
+                )
+            return out_results, affective_state
+
+        # General path (arbitrary number/types of questions per item, reusing shared prefix KV per item)
+        results: List[DecisionResult] = []
+        for i, (it, qs) in enumerate(zip(items, parsed_per_item)):
+            st_i = affective_state.slice_item(i)
+            res = self.decide(
+                state=str(it["state"]),
+                questions=qs,
+                trigger_message=None,  # Already appraised in Phase 1 above
+                include_trigger_in_context=it.get("include_trigger_in_context"),
+                affective_state=st_i,
+                do_sample=bool(it.get("do_sample", False)),
+                system_instruction=it.get("system_instruction"),
+                max_length=max_length,
+            )
+            # Preserve Phase-1 telemetry accurately (and trigger text if include_trigger_in_context=True)
+            if bool(it.get("include_trigger_in_context", self.config.decision.include_trigger_in_context_default)) and it.get("trigger_message"):
+                # Re-run with trigger included in context only (without re-appraising e_t)
+                st_i = affective_state.slice_item(i)
+                prefix_str = format_state_prefix(
+                    state_context=str(it["state"]),
+                    trigger_message=str(it["trigger_message"]),
+                    include_trigger_in_context=True,
+                    system_instruction=it.get("system_instruction"),
+                )
+                prefix_ids, prefix_mask = self._tokenize_batch([prefix_str], max_length=max_length, pad_left=False)
+                prefix_pos = torch.arange(prefix_ids.shape[1], device=self.device, dtype=torch.long).unsqueeze(0)
+                p_out = self.forward(
+                    input_ids=prefix_ids,
+                    attention_mask=prefix_mask,
+                    position_ids=prefix_pos,
+                    affective_state=st_i,
+                    update_limbic_state=False,
+                    use_cache=True,
+                    decision_mode=True,
+                    enable_readout_jump=False,
+                )
+                q_decs: List[QuestionDecision] = []
+                for q in qs:
+                    suf = format_question_suffix(q, answer_prefix=self.config.decision.answer_prefix)
+                    clp, _, _, _ = self.score_decision_candidates(
+                        prompts=[suf],
+                        affective_state=st_i,
+                        num_options=len(q.candidate_labels),
+                        question_type=q.type,
+                        shared_past_kv=p_out.past_key_values,
+                        shared_prefix_mask=prefix_mask,
+                        max_length=max_length,
+                    )
+                    q_decs.append(
+                        build_question_decision(
+                            question=q,
+                            candidate_log_probs=clp[0],
+                            do_sample=bool(it.get("do_sample", False)),
+                            sampling_temperature=p_out.pacing_plans[0].temperature,
+                        )
+                    )
+                res.decisions = q_decs
+                res.include_trigger_in_context = True
+            res.trigger_appraised = i in trig_indices
+            affective_state.jump_counts[i] = st_i.jump_counts[0]
+            results.append(res)
+        return results, affective_state
+
+    # ------------------------------------------------------------------
     # Lossless Surgical Upcycling from v0.2 / v0.3 Checkpoints & Export
     # ------------------------------------------------------------------
 
+    def save_decision_adapter(self, save_path: str) -> str:
+        """Save ONLY Variant B's layered decision adapter + router + calibration temperatures."""
+        if self.decision_router is None:
+            raise RuntimeError("Cannot save decision adapter: enable_decision_adapter() was not called.")
+        os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
+        dec_mods: Dict[str, Dict[str, torch.Tensor]] = {}
+        for l_idx in self.decision_hooked_layer_indices:
+            for m_idx, mod in enumerate(self.bilinear_modules.get(l_idx, [])):
+                if mod.dec_lora_A is not None and mod.dec_lora_B is not None:
+                    dec_mods[f"layer_{l_idx}_mod_{m_idx}"] = {
+                        "lora_A": mod.dec_lora_A.detach().cpu(),
+                        "lora_B": mod.dec_lora_B.detach().cpu(),
+                    }
+        payload = {
+            "format": "affective_decision_adapter_v1",
+            "state_dim": self.config.manifold.state_dim,
+            "num_bases": self.decision_router.num_bases,
+            "rank": self.config.decision.decision_adapter_rank,
+            "alpha": self.config.decision.decision_adapter_alpha,
+            "router_hidden_dim": self.decision_router.trunk[0].out_features,
+            "hooked_layers": list(self.decision_hooked_layer_indices),
+            "decision_router": {k: v.detach().cpu() for k, v in self.decision_router.state_dict().items()},
+            "decision_lora_modules": dec_mods,
+            "decision_log_temperatures": self.decision_log_temperatures.detach().cpu(),
+        }
+        torch.save(payload, save_path)
+        return save_path
+
+    def load_decision_adapter(self, load_path: str) -> None:
+        """Load Variant B layered decision adapter (attaching layers automatically if needed)."""
+        payload = torch.load(load_path, map_location=self.device, weights_only=True)
+        if not self.decision_adapter_active:
+            self.enable_decision_adapter(
+                num_bases=int(payload.get("num_bases", self.config.decision.decision_adapter_num_bases)),
+                rank=int(payload.get("rank", self.config.decision.decision_adapter_rank)),
+                alpha=float(payload.get("alpha", self.config.decision.decision_adapter_alpha)),
+                router_hidden_dim=int(
+                    payload.get("router_hidden_dim", self.config.decision.decision_adapter_router_hidden_dim)
+                ),
+            )
+        assert self.decision_router is not None
+        self.decision_router.load_state_dict(payload["decision_router"], strict=True)
+        dec_mods = payload.get("decision_lora_modules", {})
+        loaded = 0
+        for l_idx in self.decision_hooked_layer_indices:
+            for m_idx, mod in enumerate(self.bilinear_modules.get(l_idx, [])):
+                key = f"layer_{l_idx}_mod_{m_idx}"
+                if key in dec_mods and mod.dec_lora_A is not None and mod.dec_lora_B is not None:
+                    mod.dec_lora_A.data.copy_(
+                        dec_mods[key]["lora_A"].to(device=mod.dec_lora_A.device, dtype=mod.dec_lora_A.dtype)
+                    )
+                    mod.dec_lora_B.data.copy_(
+                        dec_mods[key]["lora_B"].to(device=mod.dec_lora_B.device, dtype=mod.dec_lora_B.dtype)
+                    )
+                    mod.invalidate_cache()
+                    loaded += 1
+        if "decision_log_temperatures" in payload:
+            self.decision_log_temperatures.data.copy_(
+                payload["decision_log_temperatures"].to(
+                    device=self.decision_log_temperatures.device,
+                    dtype=self.decision_log_temperatures.dtype,
+                )
+            )
+        print(
+            f"[LG-FWT Native] Loaded Variant B layered decision adapter ({loaded} modules) from {load_path}",
+            flush=True,
+        )
+
     def load_from_v03_checkpoint(self, checkpoint_path_or_dir: str) -> None:
-        """Losslessly transfer trained v0.2/v0.3 weights (Appraisal, Dynamics, HyperRouter,
-        12-Basis LoRA A/B, PCA subspaces, reasoning-head masks) into native LG-FWT modules!
+        """Losslessly transfer trained v0.2/v0.3/v0.4 weights (Appraisal, Dynamics, HyperRouter,
+        12-Basis LoRA A/B, PCA subspaces, reasoning-head masks, and optional decision calibration/adapter)
+        into native LG-FWT modules!
         Supports both v0.1/v0.2/v0.3 (`dynamic_lora` key) and native standalone format (`router`/`lora_modules`).
         """
         ckpt_path = (
@@ -1552,6 +2360,42 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         if "fast_memory" in payload:
             self.fast_memory.load_state_dict(payload["fast_memory"], strict=True)
 
+        # Optional decision temperature calibrator (v0.4 unified or layered checkpoints)
+        if "decision_log_temperatures" in payload:
+            self.decision_log_temperatures.data.copy_(
+                payload["decision_log_temperatures"].to(
+                    device=self.decision_log_temperatures.device,
+                    dtype=self.decision_log_temperatures.dtype,
+                )
+            )
+
+        # Optional bundled Variant B layered decision adapter
+        if "decision_adapter" in payload:
+            da = payload["decision_adapter"]
+            if not self.decision_adapter_active:
+                self.enable_decision_adapter(
+                    num_bases=int(da.get("num_bases", self.config.decision.decision_adapter_num_bases)),
+                    rank=int(da.get("rank", self.config.decision.decision_adapter_rank)),
+                    alpha=float(da.get("alpha", self.config.decision.decision_adapter_alpha)),
+                    router_hidden_dim=int(
+                        da.get("router_hidden_dim", self.config.decision.decision_adapter_router_hidden_dim)
+                    ),
+                )
+            assert self.decision_router is not None
+            self.decision_router.load_state_dict(da["decision_router"], strict=True)
+            dec_mods = da.get("decision_lora_modules", {})
+            for l_idx in self.decision_hooked_layer_indices:
+                for m_idx, mod in enumerate(self.bilinear_modules.get(l_idx, [])):
+                    key = f"layer_{l_idx}_mod_{m_idx}"
+                    if key in dec_mods and mod.dec_lora_A is not None and mod.dec_lora_B is not None:
+                        mod.dec_lora_A.data.copy_(
+                            dec_mods[key]["lora_A"].to(device=mod.dec_lora_A.device, dtype=mod.dec_lora_A.dtype)
+                        )
+                        mod.dec_lora_B.data.copy_(
+                            dec_mods[key]["lora_B"].to(device=mod.dec_lora_B.device, dtype=mod.dec_lora_B.dtype)
+                        )
+                        mod.invalidate_cache()
+
         print(
             f"[LG-FWT Native] Losslessly upcycled {loaded_lora} 12-basis bilinear fast-weight modules + "
             f"Appraisal/Dynamics/Router/Subspaces from {ckpt_path}",
@@ -1568,9 +2412,9 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                     "lora_A": mod.lora_A.detach().cpu(),
                     "lora_B": mod.lora_B.detach().cpu(),
                 }
-        payload = {
+        payload: Dict[str, Any] = {
             "architecture": "AffectiveQwen3ForCausalLM",
-            "version": "v0.3_lg_fwt_native",
+            "version": "v0.4_lg_fwt_decision_native",
             "base_model_name": self.config.model_name,
             "mem_dim": self.mem_dim,
             "appraisal": {k: v.detach().cpu() for k, v in self.appraisal.state_dict().items()},
@@ -1580,7 +2424,26 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             "lora_modules": lora_dict,
             "semantic_subspaces": {str(k): m.subspace_basis.detach().cpu() for k, m in self.jump_modules.items()},
             "reasoning_head_masks": {str(k): m.head_mask.detach().cpu() for k, m in self.head_gate_modules.items()},
+            "decision_log_temperatures": self.decision_log_temperatures.detach().cpu(),
         }
+        if self.decision_router is not None:
+            dec_mods: Dict[str, Dict[str, torch.Tensor]] = {}
+            for l_idx in self.decision_hooked_layer_indices:
+                for m_idx, mod in enumerate(self.bilinear_modules.get(l_idx, [])):
+                    if mod.dec_lora_A is not None and mod.dec_lora_B is not None:
+                        dec_mods[f"layer_{l_idx}_mod_{m_idx}"] = {
+                            "lora_A": mod.dec_lora_A.detach().cpu(),
+                            "lora_B": mod.dec_lora_B.detach().cpu(),
+                        }
+            payload["decision_adapter"] = {
+                "num_bases": self.decision_router.num_bases,
+                "rank": self.config.decision.decision_adapter_rank,
+                "alpha": self.config.decision.decision_adapter_alpha,
+                "router_hidden_dim": self.decision_router.trunk[0].out_features,
+                "decision_router": {k: v.detach().cpu() for k, v in self.decision_router.state_dict().items()},
+                "decision_lora_modules": dec_mods,
+            }
+
         weights_path = os.path.join(save_dir, "affective_native_weights.pt")
         torch.save(payload, weights_path)
 
@@ -1592,6 +2455,8 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             "num_bases": self.config.lora.num_bases,
             "mem_dim": self.mem_dim,
             "hook_free": True,
+            "decision_capable": True,
+            "decision_adapter_active": self.decision_adapter_active,
             "auto_map": {
                 "AutoModelForCausalLM": "modeling_affective_qwen3.AffectiveQwen3ForCausalLM"
             },

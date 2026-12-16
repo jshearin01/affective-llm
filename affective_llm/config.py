@@ -144,6 +144,33 @@ class MechanismsConfig:
 
 
 @dataclass
+class DecisionConfig:
+    """Configuration for System-1 affective decision model readout & layered adapter."""
+
+    answer_prefix: str = "Best answer: ["
+    suffix_close: str = "]"
+    default_temperature: float = 1.0  # Baseline neutral calibration temperature
+    enable_readout_jump: bool = True  # Allow fluster jitter/jump on readout token in System-1 pass
+    enable_decision_attention_bias: bool = True  # Apply 4D recency/primacy/salience bias during prefill
+    include_trigger_in_context_default: bool = False  # Two-phase decoupled by default
+    # Optional Variant B layered decision-only Basis-LoRA (frozen v0.3 + decision adapter)
+    decision_adapter_enabled: bool = False
+    decision_adapter_rank: int = 8
+    decision_adapter_alpha: float = 16.0
+    decision_adapter_num_bases: int = 12
+    decision_adapter_router_hidden_dim: int = 96
+    decision_adapter_start_layer_fraction: float = 0.5
+    decision_adapter_target_modules: Tuple[str, ...] = (
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "down_proj",
+    )
+
+
+@dataclass
 class AffectiveConfig:
     """Top-level configuration for AffectiveLLM wrapping Qwen3-4B."""
 
@@ -155,6 +182,7 @@ class AffectiveConfig:
     manifold: ManifoldConfig = field(default_factory=ManifoldConfig)
     lora: DynamicLoRAConfig = field(default_factory=DynamicLoRAConfig)
     mechanisms: MechanismsConfig = field(default_factory=MechanismsConfig)
+    decision: DecisionConfig = field(default_factory=DecisionConfig)
 
 
 def resolve_hardware_settings(config: AffectiveConfig) -> dict:

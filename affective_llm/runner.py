@@ -275,6 +275,68 @@ class NativeComboRunnerEngine:
     def reset_session(self, session_id: str) -> bool:
         return self.store.delete(session_id)
 
+    def run_decision_batch(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Execute B concurrent System-1 decision calls (each in its own persisted session mood)."""
+        if not items:
+            return []
+        states: List[AffectiveLimbicState] = []
+        histories: List[List[Dict[str, str]]] = []
+        turn_counts: List[int] = []
+
+        for it in items:
+            st, hist, t_cnt = self._load_or_init(it["session_id"])
+            states.append(st)
+            histories.append(hist)
+            turn_counts.append(t_cnt)
+
+        batched_state = AffectiveLimbicState.concat(states)
+        results, updated_batch_state = self.model.decide_batch(
+            items=items,
+            affective_state=batched_state,
+        )
+
+        outputs: List[Dict[str, Any]] = []
+        for idx, (it, res) in enumerate(zip(items, results)):
+            sid = it["session_id"]
+            st_i = updated_batch_state.slice_item(idx)
+            new_turns = turn_counts[idx] + (1 if res.trigger_appraised else 0)
+            telemetry = {
+                "engine": self.engine_name,
+                "hook_free_model": self.hook_free_model,
+                "batched_with_size": len(items),
+                "state": res.state,
+                "pacing": res.pacing,
+                "lora_telemetry": res.lora_telemetry,
+                "decision_adapter_active": res.decision_adapter_active,
+                "latent_jumps": res.latent_jumps,
+                "trigger_appraised": res.trigger_appraised,
+                "include_trigger_in_context": res.include_trigger_in_context,
+                "fast_mem_norm": round(float(st_i.fast_mem[0].norm().item()), 4),
+            }
+            self.store.save(
+                SessionRecord(
+                    session_id=sid,
+                    engine=self.engine_name,
+                    state_payload=st_i.to_serializable(),
+                    history=histories[idx],
+                    last_telemetry=telemetry,
+                    turn_count=new_turns,
+                    updated_at=time.time(),
+                )
+            )
+            outputs.append({
+                "session_id": sid,
+                "turn_count": new_turns,
+                "decisions": [d.to_dict() for d in res.decisions],
+                "latency_ms": round(float(res.latency_ms), 2),
+                "architecture": res.architecture,
+                "affective": telemetry,
+            })
+        return outputs
+
+    def run_decision(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        return self.run_decision_batch([item])[0]
+
 
 # ---------------------------------------------------------------------------
 # FastAPI OpenAI / Ollama-Compatible Runner Application
@@ -306,6 +368,31 @@ class BatchItemRequest(BaseModel):
 
 class BatchChatRequest(BaseModel):
     items: List[BatchItemRequest] = Field(..., min_length=1)
+
+
+class DecisionQuestionRequest(BaseModel):
+    id: Optional[str] = None
+    type: str = "choice"  # "choice" | "noul" | "score"
+    prompt: str
+    options: Optional[List[str]] = None
+    levels: Optional[List[str]] = None
+    values: Optional[List[float]] = None
+    yes_label: str = "Yes"
+    no_label: str = "No"
+
+
+class DecisionRequest(BaseModel):
+    session_id: Optional[str] = None
+    state: str
+    questions: List[DecisionQuestionRequest] = Field(..., min_length=1)
+    trigger_message: Optional[str] = None
+    include_trigger_in_context: Optional[bool] = None
+    do_sample: bool = False
+    system_instruction: Optional[str] = None
+
+
+class BatchDecisionRequest(BaseModel):
+    items: List[DecisionRequest] = Field(..., min_length=1)
 
 
 def _extract_latest_user_and_system(messages: List[ChatMessage]) -> Tuple[str, Optional[str]]:
@@ -511,6 +598,76 @@ def create_runner_app(
             "results": results,
         }
 
+    def _decision_item_from_req(req: DecisionRequest, header_sid: Optional[str] = None) -> Dict[str, Any]:
+        sid = req.session_id or header_sid or f"sess_{uuid.uuid4().hex[:8]}"
+        qs: List[Dict[str, Any]] = []
+        for idx, q in enumerate(req.questions):
+            qd: Dict[str, Any] = {
+                "id": q.id or f"q{idx}",
+                "type": q.type,
+                "prompt": q.prompt,
+                "yes_label": q.yes_label,
+                "no_label": q.no_label,
+            }
+            if q.options is not None:
+                qd["options"] = q.options
+            if q.levels is not None:
+                qd["levels"] = q.levels
+            if q.values is not None:
+                qd["values"] = q.values
+            qs.append(qd)
+        return {
+            "session_id": sid,
+            "state": req.state,
+            "questions": qs,
+            "trigger_message": req.trigger_message,
+            "include_trigger_in_context": req.include_trigger_in_context,
+            "do_sample": req.do_sample,
+            "system_instruction": req.system_instruction,
+        }
+
+    @app.post("/v1/decisions")
+    def decisions_endpoint(
+        req: DecisionRequest,
+        x_affective_session_id: Optional[str] = Header(default=None),
+    ) -> Dict[str, Any]:
+        """System-1 two-phase decoupled affective decision model endpoint (0 generated tokens).
+
+        Optional `trigger_message` updates the session's 12D affective state & fast weights first;
+        then `questions` (`choice` | `noul` | `score`) are evaluated against `state` without
+        including `trigger_message` in the decision context (unless `include_trigger_in_context=true`).
+        """
+        if not isinstance(engine, NativeComboRunnerEngine):
+            raise HTTPException(
+                status_code=501,
+                detail="/v1/decisions requires --engine native (AffectiveQwen3ForCausalLM).",
+            )
+        item = _decision_item_from_req(req, header_sid=x_affective_session_id)
+        try:
+            return engine.run_decision(item)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/v1/batch/decisions")
+    def batch_decisions_endpoint(req: BatchDecisionRequest) -> Dict[str, Any]:
+        """Heterogeneous multi-user batched System-1 decisions across distinct session moods."""
+        if not isinstance(engine, NativeComboRunnerEngine):
+            raise HTTPException(
+                status_code=501,
+                detail="/v1/batch/decisions requires --engine native (AffectiveQwen3ForCausalLM).",
+            )
+        payload = [_decision_item_from_req(it) for it in req.items]
+        try:
+            results = engine.run_decision_batch(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "engine": engine.engine_name,
+            "true_batched_execution": engine.batch_capable,
+            "batch_size": len(results),
+            "results": results,
+        }
+
     return app
 
 
@@ -523,11 +680,16 @@ def cli_main() -> None:
     from affective_llm.config import AffectiveConfig
 
     parser = argparse.ArgumentParser(
-        description="Serve Affective Fast-Weight Qwen3-4B (OpenAI & Ollama API)"
+        description="Serve Affective Fast-Weight Qwen3-4B (OpenAI, Ollama & System-1 Decisions API)"
     )
     parser.add_argument("--engine", choices=["native", "hooks"], default="native")
     parser.add_argument("--model-name", default="Qwen/Qwen3-4B")
     parser.add_argument("--checkpoint", default="colab_outputs/affective_weights_v03.pt")
+    parser.add_argument(
+        "--decision-adapter",
+        default=None,
+        help="Optional Variant B layered decision adapter (.pt) loaded on top of the base checkpoint",
+    )
     parser.add_argument("--kv-cache-mode", choices=["sticky", "recompute"], default="sticky")
     parser.add_argument("--db-path", default="affective_sessions.db")
     parser.add_argument("--host", default="127.0.0.1")
@@ -541,7 +703,9 @@ def cli_main() -> None:
     if args.engine == "native":
         print(f"[affective-serve] Starting COMBO mode (Standalone Native LG-FWT + Thin Runner) from {ckpt_arg}")
         model = AffectiveQwen3ForCausalLM.from_pretrained_v03(cfg, checkpoint_path_or_dir=ckpt_arg)
-        engine: BaseRunnerEngine = NativeComboRunnerEngine(model, store)
+        if args.decision_adapter and os.path.exists(args.decision_adapter):
+            model.load_decision_adapter(args.decision_adapter)
+        engine: Any = NativeComboRunnerEngine(model, store)
     else:
         print(f"[affective-serve] Starting CUSTOM RUNNER mode (Hook-Based v0.3 AffectiveLLM) from {ckpt_arg}")
         agent = AffectiveLLM.from_pretrained(cfg, checkpoint_dir=ckpt_arg)

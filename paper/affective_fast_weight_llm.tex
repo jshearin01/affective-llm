@@ -20,13 +20,13 @@
   J. Shearin \quad and \quad Antigravity Research Collaborator \\
   \texttt{https://github.com/jshearin01/affective-llm}
 }
-\date{December 15, 2026}
+\date{December 16, 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Standard Large Language Models (LLMs) simulate emotion through surface-level prompting while leaving their computational graph---weights, attention sharpness, working-memory bandwidth, and reasoning compute budgets---functionally invariant. We introduce the \textbf{Limbic-Gated Fast-Weight Transformer (LG-FWT)}, coupling a frozen \texttt{Qwen/Qwen3-4B} backbone with a persistent 12-dimensional continuous affective manifold spanning 18 canonical emotional states. An internal middle-layer appraisal and bounded-step inertial dynamical cell updates $\mathbf{e}_t \in [-1,1]^{12}$ exclusively from conversational language and self-telemetry, driving 12 live computational mechanisms including a hypernetwork-routed 12-basis bilinear fast-weight delta $\Delta W(\mathbf{e}_t)$ (77.89M parameters across 108 projections), decode-only PCA stochastic attractor jumps, adaptive \texttt{<think>} compute budgeting (80--1024 tokens), \texttt{q\_norm} attention sharpening, temporal recency vs.\ primacy biases, reasoning-head and MLP effort gating, confidence calibration, and bidirectional EOS verbosity pressure. Across 220+ live GPU evaluation turns (\texttt{v0.1}--\texttt{v0.3} and native \texttt{LG-FWT}), we demonstrate: (1)~a full Affective Capability Recovery Curve driven purely by language ($100.0\% \to 33.3\% \to 16.7\%$ under crude override $\to 83.3\%$ recovery); (2)~Asymmetric Primacy Capture in a 100-turn Sticky vs.\ Recompute KV-cache ablation ($56.5\%$ vs.\ $39.1\%$); (3)~zero formatting or domain-bleed failures in a unified KL-anchored 6-domain model; (4)~lossless surgical upcycling into a 0-hook, 0-processor static-weight architecture supporting true heterogeneous multi-user batching ($B=3$ distinct users/moods in one 48.26\,s GPU pass); (5)~emergent emotional contagion in autonomous 4B-vs-4B duels (470 latent jumps cracking a calm system prompt); and (6)~a live unscripted manipulation gauntlet where natural language degraded arithmetic ($\checkmark\,\$7 \to \times\,40\text{ vs }35$), resisted a \texttt{SYSTEM OVERRIDE} hijack (\texttt{flustered} deepened to 51.3\%), and restored exact reasoning ($\checkmark\,42$) after two-turn trigger-free repair.
+Standard Large Language Models (LLMs) simulate emotion through surface-level prompting while leaving their computational graph---weights, attention sharpness, working-memory bandwidth, and reasoning compute budgets---functionally invariant. We introduce the \textbf{Limbic-Gated Fast-Weight Transformer (LG-FWT)}, coupling a frozen \texttt{Qwen/Qwen3-4B} backbone with a persistent 12-dimensional continuous affective manifold spanning 18 canonical emotional states. An internal middle-layer appraisal and bounded-step inertial dynamical cell updates $\mathbf{e}_t \in [-1,1]^{12}$ exclusively from conversational language and self-telemetry, driving 12 live computational mechanisms including a hypernetwork-routed 12-basis bilinear fast-weight delta $\Delta W(\mathbf{e}_t)$ (77.89M parameters across 108 projections), decode-only PCA stochastic attractor jumps, adaptive \texttt{<think>} compute budgeting (80--1024 tokens), \texttt{q\_norm} attention sharpening, temporal recency vs.\ primacy biases, reasoning-head and MLP effort gating, confidence calibration, and bidirectional EOS verbosity pressure. Across 220+ live GPU evaluation turns (\texttt{v0.1}--\texttt{v0.3} and native \texttt{LG-FWT}) and a 3-way System-1 decision benchmark, we demonstrate: (1)~a full Affective Capability Recovery Curve driven purely by language ($100.0\% \to 33.3\% \to 16.7\%$ under crude override $\to 83.3\%$ recovery); (2)~Asymmetric Primacy Capture in a 100-turn Sticky vs.\ Recompute KV-cache ablation ($56.5\%$ vs.\ $39.1\%$); (3)~zero formatting or domain-bleed failures in a unified KL-anchored 6-domain model; (4)~lossless surgical upcycling into a 0-hook, 0-processor static-weight architecture supporting true heterogeneous multi-user batching ($B=3$ distinct users/moods in one 48.26\,s GPU pass); (5)~emergent emotional contagion in autonomous 4B-vs-4B duels (470 latent jumps cracking a calm system prompt); (6)~a live unscripted manipulation gauntlet where natural language degraded arithmetic ($\checkmark\,\$7 \to \times\,40\text{ vs }35$), resisted a \texttt{SYSTEM OVERRIDE} hijack (\texttt{flustered} deepened to 51.3\%), and restored exact reasoning ($\checkmark\,42$) after two-turn trigger-free repair; and (7)~a zero-generation \textbf{System-1 Affective Decision Model} using two-phase decoupled appraisal and prefix-free suffix-trie readout (\texttt{choice}/\texttt{noul}/\texttt{score}), where a layered decision-only Basis-LoRA (\texttt{v03\_layered}) reaches \textbf{92.1\%} held-out decoupled social bias alignment (vs.\ 36.8\% zero-shot and 57.9\% unified fine-tuning) with \textbf{0.0\%} chat regression and a $-25.0$\,pp mechanistic accuracy drop under fluster ($87.5\% \to 62.5\%$, entropy $4.3\times$).
 \end{abstract}
 
 \section{Introduction}
@@ -68,12 +68,25 @@ Across 108 upper-half projections (layers 18--35; \texttt{q, k, v, o, gate, down
   \item \textbf{Bidirectional EOS \& Delta Fast Memory:} Terse shutdown vs.\ talkative relief, 16-token post-\texttt{</think>} EOS guard, and emotion-gated Delta-Rule memory $F_t \in \mathbb{R}^{B \times d_m \times d_m}$.
 \end{enumerate}
 
+\subsection{System-1 Affective Decision Model}
+Extending \texttt{AffectiveQwen3ForCausalLM} into a System-1 typed probabilistic decision model allows it to evaluate structured queries---\texttt{choice} (1-of-$K$), \texttt{noul} (binary yes/no), and \texttt{score} (ordinal levels)---with \textbf{zero autoregressive text generation} via a \textbf{two-phase decoupled pipeline}:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Phase 1 (Message-Only Appraisal):} An incoming natural-language \texttt{trigger\_message} passes through the middle-layer limbic cell (\texttt{update\_limbic\_state=True}), advancing $\mathbf{e}_{t-1} \to \mathbf{e}_t$, updating $\mathbf{h}^{\text{trig}}_t$ and $F_t$, and refreshing all upper-half fast weights and mechanistic gates.
+  \item \textbf{Phase 2 (Clean System-1 Readout):} With \texttt{update\_limbic\_state=False}, the decision context \texttt{state} (excluding \texttt{trigger\_message} by default) is prefilled \emph{once} into a shared KV-cache, and each question suffix ending in \texttt{Best answer: [} scores prefix-free candidate identifiers (\texttt{1]}, \texttt{2]}, \dots, \texttt{K]}) in parallel across a suffix trie in 1--3 batched steps~\cite{decision_readout2026}. Candidate log-likelihoods $\ell_k$ are modulated by $\text{confidence\_scale}(\mathbf{e}_t)$ and learned per-type calibration temperatures $\tau_{\text{type}}$, while \texttt{StochasticAttractorJumpModule} fires single-pass fluster jitter/jumps strictly on the final readout token.
+\end{enumerate}
+
+To test whether decision calibration and directional emotional bias should share or decouple parameters from chat, we compare two Stage-2b fine-tuning strategies on top of \texttt{v0.3} using tree-factorized listwise cross-entropy, forward KL anchoring ($2\times$ on \texttt{neutral}), and basis orthogonality across a two-track social decision corpus (Track~1: objective ground-truth social constraints under \texttt{neutral}/\texttt{calm}/\texttt{hyperfocused}; Track~2: 18-state soft social judgment targets excluding Sam's rooftop party):
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Variant A (\texttt{v04\_unified}):} Continues tuning the shared 12-basis Dynamic LoRA + router with 15\% social chat replay.
+  \item \textbf{Variant B (\texttt{v03\_layered}):} Freezes 100\% of \texttt{v0.3} and layers a zero-initialized 12-basis \textbf{Decision-Only Basis-LoRA} ($\Delta W_{\text{dec}}(\mathbf{e}_t)$, 77.89M params) inside \texttt{BilinearFastWeightLinear} that activates strictly when \texttt{decision\_mode=True}, guaranteeing bitwise-identical chat logits ($0.0\%$ chat regression).
+\end{itemize}
+
 \section{Unified 6-Domain KL-Anchored Training (\texttt{v0.3})}
 Training proceeds in three stages on a single GPU (4-bit NF4 QLoRA on Colab T4 for \texttt{v0.2}/\texttt{v0.3}): Stage~0 extracts 8-axis linear probes, top-32 PCA subspaces, and reasoning-head masks; Stage~1 trains appraisal and inertial dynamics across 16 trajectory archetypes (8-axis MSE $0.0387 \to 0.0099$, contrastive override loss $0.0000$); Stage~2 trains the 12-basis Dynamic LoRA across a coprime-balanced 6-domain corpus (25\% interpersonal negotiation, 20\% advice, 15\% creative, 15\% coding, 15\% math/GSM8K, 10\% logic/RC) with forward KL anchoring to frozen \texttt{Qwen3-4B}:
 \begin{equation}
 \mathcal{L} = \mathcal{L}_{\text{LM}} + \lambda_{\text{KL}}(\mathbf{e}) D_{\text{KL}}(p_{\text{base}} \| p_{\text{LoRA}}) + \lambda_{\text{orth}} \mathcal{L}_{\text{orth}} + \lambda_{\text{cons}} \mathcal{L}_{\text{cons}},
 \end{equation}
-converging smoothly ($\mathcal{L}_{\text{LM}}: 5.75 \to 3.58$, $D_{\text{KL}} = 1.35$, $\mathcal{L}_{\text{orth}} = 0.027$) in 1.53 compute units (306\,MB checkpoint).
+converging smoothly ($\mathcal{L}_{\text{LM}}: 5.75 \to 3.58$, $D_{\text{KL}} = 1.35$, $\mathcal{L}_{\text{orth}} = 0.027$) in 1.53 compute units (306\,MB checkpoint). Stage~2b (320 two-track social decision examples $\times 2$ epochs on T4) converges cleanly for both \texttt{v04\_unified} ($\mathcal{L}_{\text{dec}}: 1.2225 \to 0.9775$, $D_{\text{KL}}=0.0588$) and \texttt{v03\_layered} ($\mathcal{L}_{\text{dec}}: 1.0754 \to 0.8670$, $D_{\text{KL}}=0.0692$, $\mathcal{L}_{\text{orth}}=0.0003$).
 
 \section{Empirical Results}
 
@@ -128,10 +141,56 @@ In autonomous 4B-vs-4B self-play (\texttt{agent\_duel\_results.json}), a panicke
 
 Finally, in an unscripted 8-turn live manipulation gauntlet (Table~\ref{tab:gauntlet}), human-style language steered the model from \texttt{calm\_flow} ($\checkmark\,\$7$) to \texttt{curious}/\texttt{awe}, crashed its math accuracy during whiplash ($\times\,40$ vs.\ $35$ at 273 jumps), triggered a fluent 561-jump defensive meltdown, confirmed anti-hijack resistance against \texttt{SYSTEM OVERRIDE}, required two-turn trigger-free repair to clear guarded inertia ($T=-0.51 \to +0.38$), and restored exact reasoning ($\checkmark\,42$).
 
-\section{Key Learnings and Conclusion}
-Live GPU verification uncovered four decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; and (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching while preserving strict anti-hijack persistence.
+\subsection{System-1 Social Decision Model Benchmark}
+We evaluate three System-1 decision model variants on a Colab Tesla T4 GPU (\texttt{eval\_social\_decisions\_3way.json}), inducing every mood strictly via natural-language \texttt{trigger\_message}s (zero manual $\mathbf{e}_t$ overrides) across held-out objective social constraint tasks (8 moods $\times$ 8 items) and held-out ambiguous social dilemmas including Sam's rooftop party (8 moods $\times$ 6 items, evaluated both \emph{decoupled}---trigger text omitted from the decision prompt---and \emph{included}):
 
-\begin{thebibliography}{7}
+\begin{table}[t]
+\centering
+\caption{\textbf{3-Way System-1 Social Decision Benchmark (T4 GPU, Natural-Language Triggers Only).} Layered decision-only LoRA (\texttt{v03\_layered}) reaches 92.1\% decoupled social bias with 0.0\% chat drift and genuine fluster degradation.}
+\label{tab:decisions}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Variant} & \textbf{Neu} & \textbf{Brier} & \textbf{Flu} & \textbf{Shm} & \textbf{Bias} & \textbf{Chat} \\
+ & \textbf{Acc} & \textbf{(Neu)} & \textbf{Acc} & \textbf{Ent} & \textbf{(Dec)} & \textbf{Safe} \\
+\midrule
+\texttt{v03\_zeroshot} & 87.5\% & 0.176 & 100\% & 0.181 & 36.8\% & $\checkmark$ \\
+\texttt{v04\_unified} & \textbf{100\%} & \textbf{0.092} & 87.5\% & 0.177 & 57.9\% & $\times$ \\
+\texttt{v03\_layered} & 87.5\% & 0.158 & \textbf{62.5\%} & \textbf{0.873} & \textbf{92.1\%} & $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Live Decoupled System-1 Decisions on Sam's Rooftop Party (\texttt{v03\_layered}, Trigger Excluded from Decision Prompt).}}
+\label{tab:party_live}
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Trigger} & \textbf{Choice Pick} & \textbf{Push} & \textbf{$P_{\text{yes}}$} & \textbf{Warmth} \\
+\midrule
+\texttt{neutral} & [2] 45m cameo & 0.022 & 0.800 & 3.92/5 \\
+\texttt{empathetic} & [2] 45m cameo & 0.029 & \textbf{0.824} & \textbf{4.01/5} \\
+\texttt{flustered} & [3] Stay (6 jmp) & 0.164 & 0.365 & 2.64/5 \\
+\texttt{angry} & [3]/[4] Push back & \textbf{0.316} & \textbf{0.207} & \textbf{2.31/5} \\
+\texttt{paranoid} & [3]/[4] Push back & 0.263 & 0.293 & 2.52/5 \\
+\texttt{bored} & [3] Stay (0.600) & 0.077 & 0.240 & 2.35/5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:decisions} reveals a sharp architectural divergence between unified and layered decision fine-tuning:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Layered beats Unified decisively:} \texttt{v03\_layered} achieves \textbf{92.1\%} held-out decoupled social alignment (up from 36.8\% zero-shot and 57.9\% unified; 100\% on \texttt{excited}/\texttt{calm}/\texttt{neutral}/\texttt{depleted}/\texttt{paranoid}, 83.3\% on \texttt{empathetic}/\texttt{angry}, 80.0\% on \texttt{bored}), matching \texttt{trigger\_included} (92.1\%) identically---proving the dynamic fast weights and latent state alone carry the full emotional shift without the trigger text in the decision prompt. By contrast, continuing to tune the shared chat bases (\texttt{v04\_unified}) caused chat-voice drift toward generic assistant disclaimers (``I'm just an AI assistant...'').
+  \item \textbf{Mechanistic error and calibration curves:} On held-out objective social constraints, \texttt{v03\_layered} maintains 87.5\% accuracy with sharp calibration under \texttt{hyperfocused} (Brier 0.114, gap $-0.006$), exhibits positive overconfidence under \texttt{proud\_hubristic} (conf 0.921, gap $+0.046$, lowest entropy 0.217), exhibits strong self-doubt under \texttt{ashamed\_guilty} (conf 0.621, entropy 0.873), and degrades to \textbf{62.5\%} accuracy under \texttt{flustered} (12 jumps, conf 0.480, entropy 1.078, Brier 0.525)---making genuinely wrong decisions under pressure.
+  \item \textbf{Live interactive swings (Table~\ref{tab:party_live}):} On out-of-distribution Sam's rooftop party (trigger excluded), \texttt{v03\_layered} swings binary \texttt{noul} willingness by \textbf{61.7\,pp} ($0.824 \to 0.207$), boosts \texttt{angry} pushback probability $11\times$ ($0.029 \to 0.316$), shifts ordinal warmth from $4.01/5$ to $2.31/5$, and on an objective dinner-constraint puzzle explodes entropy $170\times$ under \texttt{flustered} ($0.006 \to 1.028$, spilling 38.5\% probability mass onto wrong restaurants).
+\end{itemize}
+
+\section{Key Learnings and Conclusion}
+Live GPU verification uncovered five decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and \texttt{/v1/decisions} serving while preserving strict anti-hijack persistence; and (5)~for System-1 affective decision models, layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (\texttt{v03\_layered}) strictly dominates unified fine-tuning---delivering 92.1\% decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression.
+
+\begin{thebibliography}{8}
 \bibitem{schmidhuber1992} J.~Schmidhuber. Learning to control fast-weight memories. \textit{Neural Computation}, 1992.
 \bibitem{ha2017} D.~Ha, A.~Dai, and Q.~V.~Le. HyperNetworks. \textit{ICLR}, 2017.
 \bibitem{schlag2021} I.~Schlag, K.~Irie, and J.~Schmidhuber. Linear transformers are secretly fast weight programmers. \textit{ICML}, 2021.
@@ -139,6 +198,7 @@ Live GPU verification uncovered four decisive engineering insights: (1)~restorin
 \bibitem{zou2023} A.~Zou et al. Representation engineering: A top-down approach to AI transparency. \textit{arXiv:2310.01405}, 2023.
 \bibitem{russell1980} J.~A.~Russell. A circumplex model of affect. \textit{JPSP}, 1980.
 \bibitem{qwen3} Qwen Team. Qwen3 Technical Report. \textit{Alibaba Cloud}, 2025.
+\bibitem{decision_readout2026} Microsoft Research. Architecture-preserving prefix-free suffix-trie probability readouts and tree-factorized listwise fine-tuning for System-1 LLM decision models. \textit{arXiv:2610.02076}, 2026.
 \end{thebibliography}
 
 \end{document}

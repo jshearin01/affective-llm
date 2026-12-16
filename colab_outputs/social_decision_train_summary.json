@@ -1,0 +1,77 @@
+{
+  "base_checkpoint": "/root/.cache/huggingface/hub/models--jshearin01--affective-qwen3-4b-lg-fwt/snapshots/4cba0ff926d93ab8c233ff38515e295a3e376b42/affective_weights_v03_fp16.pt",
+  "num_examples": 320,
+  "variants": {
+    "unified": {
+      "variant": "unified",
+      "trainable_params": 77890029,
+      "elapsed_sec": 1444.73,
+      "history": [
+        {
+          "epoch": 1,
+          "decision_loss": 1.2225,
+          "kl_loss": 0.071,
+          "orth_loss": 0.0013,
+          "chat_replay_loss": 3.1254,
+          "temps": [
+            1.002,
+            1.002,
+            1.004
+          ]
+        },
+        {
+          "epoch": 2,
+          "decision_loss": 0.9775,
+          "kl_loss": 0.0588,
+          "orth_loss": 0.0012,
+          "chat_replay_loss": 3.0223,
+          "temps": [
+            1.002,
+            1.002,
+            1.003
+          ]
+        }
+      ],
+      "artifacts": {
+        "standalone_weights": "/content/affective-llm/colab_outputs/social_decision_models/v04_unified/affective_native_weights.pt",
+        "standalone_dir": "/content/affective-llm/colab_outputs/social_decision_models/v04_unified"
+      }
+    },
+    "layered": {
+      "variant": "layered",
+      "trainable_params": 77890029,
+      "elapsed_sec": 1414.93,
+      "history": [
+        {
+          "epoch": 1,
+          "decision_loss": 1.0754,
+          "kl_loss": 0.076,
+          "orth_loss": 0.0004,
+          "chat_replay_loss": 0.0,
+          "temps": [
+            1.002,
+            1.003,
+            1.002
+          ]
+        },
+        {
+          "epoch": 2,
+          "decision_loss": 0.867,
+          "kl_loss": 0.0692,
+          "orth_loss": 0.0003,
+          "chat_replay_loss": 0.0,
+          "temps": [
+            1.003,
+            1.003,
+            1.002
+          ]
+        }
+      ],
+      "artifacts": {
+        "decision_adapter": "/content/affective-llm/colab_outputs/social_decision_models/v03_decision_adapter.pt",
+        "standalone_weights": "/content/affective-llm/colab_outputs/social_decision_models/v03_layered/affective_native_weights.pt",
+        "standalone_dir": "/content/affective-llm/colab_outputs/social_decision_models/v03_layered"
+      }
+    }
+  }
+}

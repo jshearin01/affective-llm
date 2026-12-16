@@ -148,18 +148,46 @@ turn = model.chat_turn("Hey! Take your time—let's work through a tricky puzzle
 print(turn.state["region"], turn.pacing["think_budget_tokens"], turn.response)
 ```
 
-### 3. Launch the OpenAI / Ollama-Compatible Server (Combo Mode)
+### 3. Launch the OpenAI / Ollama / Decisions Server (Combo Mode)
 
-Exposes `POST /v1/chat/completions` (JSON + SSE), `POST /api/chat` (Ollama format), `POST /v1/batch/chat` (heterogeneous multi-user batching), and persistent SQLite sessions — with **no** state-override endpoint by design:
+Exposes `POST /v1/chat/completions` (JSON + SSE), `POST /api/chat` (Ollama format), `POST /v1/batch/chat` (heterogeneous multi-user batching), `POST /v1/decisions` & `POST /v1/batch/decisions` (System-1 probabilistic decisions), and persistent SQLite sessions — with **no** state-override endpoint by design:
 
 ```bash
+# Standard Combo mode
 affective-serve \
   --engine native \
   --checkpoint hf_model_repo/affective_weights_v03_fp16.pt \
   --port 11435
+
+# With Variant B Layered Social Decision Adapter (0.0% chat regression)
+affective-serve \
+  --engine native \
+  --checkpoint hf_model_repo/affective_weights_v03_fp16.pt \
+  --decision-adapter colab_outputs/v03_decision_adapter_fp16.pt \
+  --port 11435
 ```
 
-### 4. Train or Reproduce on Google Colab GPU
+### 4. System-1 Affective Decision Model (`model.decide` & `/v1/decisions`)
+
+`AffectiveQwen3ForCausalLM` also operates as a **zero-generation System-1 probabilistic decision model** supporting `choice` (1-of-K), `noul` (binary yes/no), and `score` (ordinal scale) queries via a **two-phase decoupled pipeline**:
+1. **Phase 1 (Message-Only Appraisal):** An optional natural-language `trigger_message` shifts $\mathbf{e}_{t-1} \to \mathbf{e}_t$, updates fast memory $F_t$, and refreshes $\Delta W(\mathbf{e}_t)$ + all mechanistic gates.
+2. **Phase 2 (Clean System-1 Readout):** Evaluates `state` + `questions` *without* the trigger text in the decision prompt (configurable via `include_trigger_in_context`) by scoring prefix-free candidate identifiers (`1]`..`K]`) off a shared KV-cache.
+
+With our **Variant B layered decision-only Basis-LoRA** (`v03_decision_adapter_fp16.pt`, trained on top of frozen `v0.3` and active strictly during `decide()`), held-out decoupled social alignment jumps from **36.8% → 92.1%** (outperforming unified fine-tuning at `57.9%`), flustered accuracy drops mechanistically from **87.5% → 62.5%** (entropy `4.3×`), and chat logits remain **bitwise identical** (`0.0%` chat drift).
+
+```bash
+# Live interactive System-1 decision demo
+python scripts/live_test_social_decisions.py \
+  --checkpoint jshearin01/affective-qwen3-4b-lg-fwt \
+  --decision-adapter colab_outputs/v03_decision_adapter_fp16.pt \
+  --label v03_layered
+
+# Train both Variant A (unified) & Variant B (layered) and run the 3-way benchmark
+python scripts/train_social_decision_models.py --variant both --checkpoint jshearin01/affective-qwen3-4b-lg-fwt
+python scripts/eval_social_decisions.py --v03-checkpoint jshearin01/affective-qwen3-4b-lg-fwt
+```
+
+### 5. Train or Reproduce on Google Colab GPU
 
 ```bash
 # One-time ADC login for google-colab-cli
@@ -173,7 +201,7 @@ python scripts/colab_orchestrate.py --auth adc --gpu T4 --stages 0,1,2,3
 python scripts/compare_all_three.py --checkpoint colab_outputs/affective_weights_v03.pt
 ```
 
-### 5. Run Local Unit Tests (CPU, Miniature Qwen3)
+### 6. Run Local Unit Tests (CPU, Miniature Qwen3)
 
 ```bash
 pytest -v
@@ -185,12 +213,13 @@ pytest -v
 
 | Path | What's Inside |
 | :--- | :--- |
-| [`affective_llm/native_arch.py`](affective_llm/native_arch.py) | Standalone 0-hook **LG-FWT** (`AffectiveQwen3ForCausalLM`, `BilinearFastWeightLinear`, `LimbicRecurrentCell`, `StochasticAttractorJumpModule`, `AffectivePhaseLMHead`) |
-| [`affective_llm/runner.py`](affective_llm/runner.py) & [`session_store.py`](affective_llm/session_store.py) | OpenAI/Ollama FastAPI server (`affective-serve`) + SQLite persistent emotional memory |
+| [`affective_llm/native_arch.py`](affective_llm/native_arch.py) | Standalone 0-hook **LG-FWT** (`AffectiveQwen3ForCausalLM`, `BilinearFastWeightLinear`, layered decision-only Basis-LoRA, `StochasticAttractorJumpModule`, `AffectivePhaseLMHead`, `decide()`) |
+| [`affective_llm/decision.py`](affective_llm/decision.py) & [`decision_data.py`](affective_llm/decision_data.py) | System-1 typed decision engine (`choice`/`noul`/`score`), prefix-free suffix-trie KV scorer, tree-listwise loss, calibration metrics, and two-track social decision dataset |
+| [`affective_llm/runner.py`](affective_llm/runner.py) & [`session_store.py`](affective_llm/session_store.py) | OpenAI/Ollama/Decisions FastAPI server (`affective-serve`, `/v1/decisions`) + SQLite persistent emotional memory |
 | [`affective_llm/manifold.py`](affective_llm/manifold.py), [`appraisal.py`](affective_llm/appraisal.py), [`dynamic_lora.py`](affective_llm/dynamic_lora.py), [`mechanisms.py`](affective_llm/mechanisms.py) | 12D manifold, 18 emotional prototypes, bounded-step ODE, 12-basis LoRA hypernetwork, and the 12 cognitive mechanisms |
 | [`hf_space/`](hf_space/) | Live 3D Voice Manipulation Arena (Gradio 5 ZeroGPU H200 app, Three.js lip-synced clothed avatars, Kokoro-82M sentence-streaming TTS, 4 game scenarios, optional persistent Colab GPU backend) |
-| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) | Full arXiv-style LaTeX paper covering math formulation, KL-anchored 6-domain training, and empirical findings |
-| [`scripts/`](scripts/) | Stage 0–3 training, Colab orchestration, 4B-vs-4B contagion duels, 3-way benchmarks, and HF deployment scripts |
+| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and empirical benchmarks |
+| [`scripts/`](scripts/) | Stage 0–3 training, Stage 2b social decision training/eval/live demo, Colab orchestration, 4B-vs-4B contagion duels, 3-way benchmarks, and HF deployment scripts |
 | [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation JSONs, detailed reports, and interactive trajectory visualizer |
 | [`tests/`](tests/) | CPU unit tests for both the hook-based engine and standalone native LG-FWT + runner |
 

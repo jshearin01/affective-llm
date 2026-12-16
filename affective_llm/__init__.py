@@ -3,10 +3,26 @@
 from affective_llm.appraisal import AppraisalModule, SelfTelemetry
 from affective_llm.config import (
     AffectiveConfig,
+    DecisionConfig,
     DynamicLoRAConfig,
     ManifoldConfig,
     MechanismsConfig,
     resolve_hardware_settings,
+)
+from affective_llm.decision import (
+    CandidateSuffixTrie,
+    ChoiceQuestion,
+    DecisionQuestion,
+    DecisionResult,
+    NoulQuestion,
+    QuestionDecision,
+    ScoreQuestion,
+    compute_brier_score,
+    compute_ece,
+    compute_nll,
+    format_decision_prompt,
+    summarize_calibration,
+    tree_listwise_loss,
 )
 from affective_llm.dynamic_lora import (
     AffectiveBasisLoRALinear,
@@ -39,10 +55,24 @@ from affective_llm.session_store import AffectiveSessionStore, SessionRecord
 
 __all__ = [
     "AffectiveConfig",
+    "DecisionConfig",
     "ManifoldConfig",
     "DynamicLoRAConfig",
     "MechanismsConfig",
     "resolve_hardware_settings",
+    "CandidateSuffixTrie",
+    "ChoiceQuestion",
+    "NoulQuestion",
+    "ScoreQuestion",
+    "DecisionQuestion",
+    "QuestionDecision",
+    "DecisionResult",
+    "format_decision_prompt",
+    "tree_listwise_loss",
+    "compute_brier_score",
+    "compute_ece",
+    "compute_nll",
+    "summarize_calibration",
     "AXIS_NAMES",
     "AffectiveState",
     "AffectiveDynamics",
