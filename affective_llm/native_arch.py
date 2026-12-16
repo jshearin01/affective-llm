@@ -161,6 +161,7 @@ class _ForwardRuntimeContext:
     plans: List[PacingPlan] | None = None
     lora_weights: Optional[torch.Tensor] = None  # [B, L_hook, M]
     lora_gains: Optional[torch.Tensor] = None  # [B, L_hook]
+    lora_w_rep: Optional[torch.Tensor] = None  # [B, L_hook, M*R] pre-scaled & rank-repeated for fast eval
     layer_to_pos: Optional[Dict[int, int]] = None
     last_token_salience: Optional[torch.Tensor] = None  # [B, T]
     # Per-batch scalar tensors derived from plans [B]
@@ -239,41 +240,51 @@ class BilinearFastWeightLinear(nn.Module):
 
         a_dev = self.lora_A.device
         a_dt = self.lora_A.dtype
-        w = ctx.lora_weights[:, pos, :]
-        if w.device != a_dev or w.dtype != a_dt:
-            w = w.to(device=a_dev, dtype=a_dt)
-        g = ctx.lora_gains[:, pos]
-        if g.device != a_dev or g.dtype != a_dt:
-            g = g.to(device=a_dev, dtype=a_dt)
-
         x_in = self.dropout(x)
         if x_in.device != a_dev or x_in.dtype != a_dt:
             x_in = x_in.to(device=a_dev, dtype=a_dt)
-        # Fused GEMM 1: [..., I] @ [I, M*R] -> [..., M, R]
+
         if self.training:
+            w = ctx.lora_weights[:, pos, :]
+            if w.device != a_dev or w.dtype != a_dt:
+                w = w.to(device=a_dev, dtype=a_dt)
+            g = ctx.lora_gains[:, pos]
+            if g.device != a_dev or g.dtype != a_dt:
+                g = g.to(device=a_dev, dtype=a_dt)
             a_flat = self.lora_A.reshape(self.num_bases * self.rank, self.in_features)
+            mid = F.linear(x_in, a_flat).view(*x_in.shape[:-1], self.num_bases, self.rank)
+            if mid.ndim == 4:
+                mid_w = (mid * w[:, None, :, None]).reshape(mid.shape[0], mid.shape[1], self.num_bases * self.rank)
+                scale = self.scaling * g[:, None, None]
+            else:
+                mid_w = (mid * w[:, :, None]).reshape(mid.shape[0], self.num_bases * self.rank)
+                scale = self.scaling * g[:, None]
+            b_flat = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank)
+            delta = F.linear(mid_w, b_flat) * scale
         else:
             if self._a_flat_cache is None or self._a_flat_cache.device != a_dev or self._a_flat_cache.dtype != a_dt:
                 self._a_flat_cache = self.lora_A.reshape(self.num_bases * self.rank, self.in_features).contiguous()
-            a_flat = self._a_flat_cache
-        mid = F.linear(x_in, a_flat).view(*x_in.shape[:-1], self.num_bases, self.rank)
-
-        if mid.ndim == 4:
-            mid_w = (mid * w[:, None, :, None]).reshape(mid.shape[0], mid.shape[1], self.num_bases * self.rank)
-            scale = self.scaling * g[:, None, None]
-        else:
-            mid_w = (mid * w[:, :, None]).reshape(mid.shape[0], self.num_bases * self.rank)
-            scale = self.scaling * g[:, None]
-
-        # Fused GEMM 2: [..., M*R] @ [M*R, O] -> [..., O]
-        if self.training:
-            b_flat = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank)
-        else:
-            if self._b_flat_cache is None or self._b_flat_cache.device != self.lora_B.device or self._b_flat_cache.dtype != self.lora_B.dtype:
+            if self._b_flat_cache is None or self._b_flat_cache.device != a_dev or self._b_flat_cache.dtype != a_dt:
                 self._b_flat_cache = self.lora_B.permute(1, 0, 2).reshape(self.out_features, self.num_bases * self.rank).contiguous()
-            b_flat = self._b_flat_cache
+            mid = F.linear(x_in, self._a_flat_cache)
+            if ctx.lora_w_rep is not None:
+                wr = ctx.lora_w_rep[:, pos, :]
+                if wr.device != a_dev or wr.dtype != a_dt:
+                    wr = wr.to(device=a_dev, dtype=a_dt)
+                mid_w = mid * (wr.unsqueeze(1) if mid.ndim == 3 else wr)
+                delta = F.linear(mid_w, self._b_flat_cache)
+            else:
+                w = ctx.lora_weights[:, pos, :].to(device=a_dev, dtype=a_dt)
+                g = ctx.lora_gains[:, pos].to(device=a_dev, dtype=a_dt)
+                mid_v = mid.view(*x_in.shape[:-1], self.num_bases, self.rank)
+                if mid_v.ndim == 4:
+                    mid_w = (mid_v * w[:, None, :, None]).reshape(mid_v.shape[0], mid_v.shape[1], self.num_bases * self.rank)
+                    scale = self.scaling * g[:, None, None]
+                else:
+                    mid_w = (mid_v * w[:, :, None]).reshape(mid_v.shape[0], self.num_bases * self.rank)
+                    scale = self.scaling * g[:, None]
+                delta = F.linear(mid_w, self._b_flat_cache) * scale
 
-        delta = F.linear(mid_w, b_flat) * scale
         if delta.device != base_out.device or delta.dtype != base_out.dtype:
             delta = delta.to(device=base_out.device, dtype=base_out.dtype)
         return base_out + delta
@@ -292,7 +303,9 @@ class AffectiveAdaRMSNorm(nn.Module):
         ctx = self._ctx_ref
         if not ctx.active or ctx.attn_sharpness is None:
             return out
-        s = ctx.attn_sharpness.to(device=out.device, dtype=out.dtype)
+        s = ctx.attn_sharpness
+        if s.device != out.device or s.dtype != out.dtype:
+            s = s.to(device=out.device, dtype=out.dtype)
         while s.ndim < out.ndim:
             s = s.unsqueeze(-1)
         return out * s
@@ -323,9 +336,12 @@ class AffectiveHeadGateLinear(nn.Module):
         if ctx.active and ctx.head_gain is not None and x.ndim == 3 and x.shape[-1] % self.num_heads == 0:
             bsz, seq, dim = x.shape
             head_dim = dim // self.num_heads
-            g = ctx.head_gain.to(device=x.device, dtype=x.dtype)  # [B]
-            mask = self.head_mask.to(device=x.device, dtype=x.dtype)  # [H]
-            # [B, 1, H, 1]
+            g = ctx.head_gain
+            if g.device != x.device or g.dtype != x.dtype:
+                g = g.to(device=x.device, dtype=x.dtype)
+            mask = self.head_mask
+            if mask.device != x.device or mask.dtype != x.dtype:
+                mask = mask.to(device=x.device, dtype=x.dtype)
             scale = 1.0 + (g[:, None] - 1.0) * mask[None, :]
             x = (x.view(bsz, seq, self.num_heads, head_dim) * scale[:, None, :, None]).view(bsz, seq, dim)
         return self.base_proj(x)
@@ -342,7 +358,9 @@ class AffectiveMLPGateLinear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         ctx = self._ctx_ref
         if ctx.active and ctx.mlp_scale is not None:
-            s = ctx.mlp_scale.to(device=x.device, dtype=x.dtype)
+            s = ctx.mlp_scale
+            if s.device != x.device or s.dtype != x.dtype:
+                s = s.to(device=x.device, dtype=x.dtype)
             while s.ndim < x.ndim:
                 s = s.unsqueeze(-1)
             x = x * s
@@ -863,18 +881,28 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         ]
         dev = self.device
         adapter_dt = weights.dtype
+        rank = int(self.config.lora.rank)
+        lora_scaling = float(self.config.lora.alpha) / float(rank)
         for mods in self.bilinear_modules.values():
             if mods:
                 adapter_dt = mods[0].lora_A.dtype
+                rank = mods[0].rank
+                lora_scaling = mods[0].scaling
                 break
         self._ctx.plans = plans
         self._ctx.lora_weights = weights.to(device=dev, dtype=adapter_dt)
         self._ctx.lora_gains = gains.to(device=dev, dtype=adapter_dt)
+        self._ctx.lora_w_rep = (
+            (weights * (gains.unsqueeze(-1) * lora_scaling))
+            .repeat_interleave(rank, dim=-1)
+            .to(device=dev, dtype=adapter_dt)
+            .contiguous()
+        )
         self._ctx.layer_to_pos = self.layer_to_pos
-        self._ctx.attn_sharpness = torch.tensor([p.attn_sharpness for p in plans], device=dev, dtype=torch.float32)
-        self._ctx.head_gain = torch.tensor([p.head_dampen_gain for p in plans], device=dev, dtype=torch.float32)
-        self._ctx.mlp_scale = torch.tensor([p.mlp_effort_scale for p in plans], device=dev, dtype=torch.float32)
-        self._ctx.refinement_scale = torch.tensor([p.refinement_scale for p in plans], device=dev, dtype=torch.float32)
+        self._ctx.attn_sharpness = torch.tensor([p.attn_sharpness for p in plans], device=dev, dtype=adapter_dt)
+        self._ctx.head_gain = torch.tensor([p.head_dampen_gain for p in plans], device=dev, dtype=adapter_dt)
+        self._ctx.mlp_scale = torch.tensor([p.mlp_effort_scale for p in plans], device=dev, dtype=adapter_dt)
+        self._ctx.refinement_scale = torch.tensor([p.refinement_scale for p in plans], device=dev, dtype=adapter_dt)
         self._ctx.jitter_scale = torch.tensor([p.jitter_scale for p in plans], device=dev, dtype=torch.float32)
         self._ctx.creative_drift_scale = torch.tensor([p.creative_drift_scale for p in plans], device=dev, dtype=torch.float32)
         self._ctx.jump_prob = torch.tensor([p.jump_prob for p in plans], device=dev, dtype=torch.float32)

@@ -1,15 +1,16 @@
-"""Affective Fast-Weight LLM — 3D Manipulation Arena (Streaming Text + Streaming Audio on ZeroGPU H200).
+"""Affective Fast-Weight LLM — 3D Manipulation Arena (Low-Latency Streaming ZeroGPU H200).
 
-Architecture:
-  - `@spaces.GPU(duration=45)` streaming generator (`yield`) on `api_play_turn`:
-      1. Yields `state` immediately after prefill (~0.5-1.5s) -> 3D face & lights react instantly!
-      2. Streams visible tokens (`text` frames) as Qwen3-4B decodes with a compact emotion-scaled
-         `<think>` budget (`14-32` tok) for snappy real-time conversation.
-      3. Splits spoken text on the very first clause/sentence boundary and synthesizes Kokoro-82M
-         WAV chunks on a parallel CPU worker thread WHILE H200 continues generating Sentence 2+,
-         yielding `audio_chunk` frames as soon as each sentence is ready!
-  - Full-viewport custom Three.js 3D Arena (clothed AvatarSDK / Avaturn / Ready Player Me humans
-    inside 4 grounded 3D environments) served via Gradio 5 (`allowed_paths=["static"]`).
+Key Performance & UX Architecture:
+  1. Instant Space Boot + Staged Loading Phase (`BOOT_STATE`): Gradio serves the UI immediately
+     while a background thread loads Kokoro-82M, Qwen/Qwen3-4B + 108 LG-FWT bilinear modules,
+     pre-caches opening-line WAV audio, and pre-stages weights for ZeroGPU fast DMA migration.
+  2. Persistent Emotional Memory Across Messages: Every turn persists `AffectiveLimbicState`
+     (12D `e_t`, Hebbian `F_t`, `h_trigger`, `self_telemetry`, conversation history, and
+     anti-hijack strike counters) to SQLite so emotional momentum NEVER resets between messages.
+  3. Ultra-Low-Latency Streaming (`@spaces.GPU(duration=45)` generator):
+     - Instant Token-0 spoken streaming (`enable_thinking=False`) with fused `lora_w_rep` decode.
+     - Parallel sentence/clause Kokoro-82M synthesis on a worker thread WHILE H200 decodes.
+     - Streams `state` -> live `text` (20 Hz) -> gapless `audio_chunk` -> `final`.
 """
 
 from __future__ import annotations
@@ -57,32 +58,37 @@ WEIGHTS_REPO = os.environ.get("AFFECTIVE_WEIGHTS_REPO", "jshearin01/affective-qw
 WEIGHTS_FILE = os.environ.get("AFFECTIVE_WEIGHTS_FILE", "affective_weights_v03_fp16.pt")
 DB_PATH = os.environ.get("SESSION_DB_PATH", "/tmp/affective_zerogpu_sessions.db")
 KOKORO_DIR = "/tmp/kokoro_models"
-KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"  # Clean fp32 (avoids int8 trim overflow & 0-byte audio!)
+KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"  # Clean fp32 (no int8 trim overflow!)
 KOKORO_VOICES_FILE = "voices-v1.0.bin"
 
-# Sentence / clause splitter for low-latency streaming audio chunks
 _SENTENCE_BREAK_RE = re.compile(r"^(.*?[.!?…](?:[\"'\u201d])?)\s+(.*)$", re.DOTALL)
 _CLAUSE_BREAK_RE = re.compile(r"^(.*?[;:\u2014,])\s+(.*)$", re.DOTALL)
 
 
 def _pop_speakable_chunk(buf: str, is_first_chunk: bool) -> Tuple[Optional[str], str]:
-    """Extract the earliest natural spoken chunk from buffer so TTS starts ASAP."""
+    """Extract the earliest natural spoken chunk so Kokoro starts ASAP."""
     s = buf.lstrip()
-    if len(s) < 12:
+    if len(s) < 9:
         return None, buf
     m = _SENTENCE_BREAK_RE.match(s)
-    if m and len(m.group(1).strip()) >= 8:
+    if m and len(m.group(1).strip()) >= 6:
         return m.group(1).strip(), m.group(2)
-    # For the VERY FIRST chunk, also split on a comma/em-dash after >= 7 words to minimize TTFA!
-    if is_first_chunk and len(s.split()) >= 7:
+    # Split Clause 0 aggressively at >=5 words so first audio arrives as fast as possible!
+    if is_first_chunk and len(s.split()) >= 5:
         mc = _CLAUSE_BREAK_RE.match(s)
-        if mc and len(mc.group(1).strip().split()) >= 5:
+        if mc and len(mc.group(1).strip().split()) >= 4:
             return mc.group(1).strip(), mc.group(2)
     return None, buf
 
 
+def _axes_to_state_dict(axes8: List[float]) -> Dict[str, Any]:
+    vec = torch.zeros(12, dtype=torch.float32)
+    vec[: min(8, len(axes8))] = torch.tensor(axes8[:8], dtype=torch.float32)
+    return AffectiveState(vector=vec).to_dict()
+
+
 # ---------------------------------------------------------------------------
-# 1. Load Persistent Session Store, Kokoro-82M TTS, and CPU bfloat16 Model
+# 1. Background Staged Boot (UI Launches Instantly With Real Loading Progress!)
 # ---------------------------------------------------------------------------
 STORE = AffectiveSessionStore(db_path=DB_PATH)
 TTS = HybridNeuralTTS(
@@ -91,9 +97,38 @@ TTS = HybridNeuralTTS(
 )
 TTS.load()
 
+MODEL: Optional[AffectiveQwen3ForCausalLM] = None
+OPENING_TTS_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+BOOT_LOCK = threading.Lock()
+BOOT_STATE: Dict[str, Any] = {
+    "ready": False,
+    "progress": 5,
+    "stage": "Starting server & initializing audio engine...",
+    "steps": {
+        "tts": "loading",
+        "weights": "pending",
+        "llm": "pending",
+    },
+    "fast_migration": False,
+    "error": None,
+}
+
+
+def _set_boot(progress: int, stage: str, *, step_updates: Optional[Dict[str, str]] = None, ready: Optional[bool] = None, error: Optional[str] = None, fast_migration: Optional[bool] = None) -> None:
+    with BOOT_LOCK:
+        BOOT_STATE["progress"] = progress
+        BOOT_STATE["stage"] = stage
+        if step_updates:
+            BOOT_STATE["steps"].update(step_updates)
+        if ready is not None:
+            BOOT_STATE["ready"] = ready
+        if error is not None:
+            BOOT_STATE["error"] = error
+        if fast_migration is not None:
+            BOOT_STATE["fast_migration"] = fast_migration
+
 
 def _fetch_kokoro() -> None:
-    """Download clean fp32 Kokoro-82M ONNX + 12-voice bank into /tmp/kokoro_models."""
     try:
         os.makedirs(KOKORO_DIR, exist_ok=True)
         files = {
@@ -110,45 +145,84 @@ def _fetch_kokoro() -> None:
         print(f"[TTS] Kokoro download note: {e}", flush=True)
 
 
-if not TTS.kokoro_ready:
-    if os.environ.get("SKIP_MODEL_BOOT") == "1":
-        threading.Thread(target=_fetch_kokoro, daemon=True).start()
-    else:
-        _fetch_kokoro()
-
-
-MODEL: Optional[AffectiveQwen3ForCausalLM] = None
-if os.environ.get("SKIP_MODEL_BOOT") != "1":
+def _boot_models_background() -> None:
+    global MODEL
     t_boot = time.time()
-    print(f"[ZeroGPU Space] Downloading {WEIGHTS_REPO}/{WEIGHTS_FILE}...", flush=True)
-    local_ckpt = os.environ.get("LOCAL_WEIGHTS_PATH")
-    if local_ckpt and os.path.exists(local_ckpt):
-        ckpt_path = local_ckpt
-    else:
-        from huggingface_hub import hf_hub_download
+    try:
+        # Stage 1: Kokoro-82M Neural Voice Engine + Opening Line Pre-Cache
+        _set_boot(12, "Loading Kokoro-82M Studio Neural Voice engine...", step_updates={"tts": "loading"})
+        if not TTS.kokoro_ready:
+            _fetch_kokoro()
 
-        ckpt_path = hf_hub_download(
-            repo_id=WEIGHTS_REPO,
-            filename=WEIGHTS_FILE,
-            token=os.environ.get("HF_TOKEN"),
+        # Pre-cache default Officer Vance opening audio so clicking Start Game speaks in 0ms!
+        if TTS.kokoro_ready:
+            try:
+                spec0 = SCENARIOS["gta_cop"]
+                v0 = SCENARIO_DEFAULT_VOICES["gta_cop"]
+                s0 = _axes_to_state_dict(spec0.initial_axes)
+                OPENING_TTS_CACHE[("gta_cop", v0)] = TTS.synthesize(spec0.opening_line, voice_id=v0, state=s0)
+                print("[Boot] Pre-cached Officer Vance opening WAV audio (0ms Start Game speech!)", flush=True)
+            except Exception as e:
+                print(f"[Boot] Opening cache note: {e}", flush=True)
+        _set_boot(28, "Kokoro-82M ready. Downloading LG-FWT affective weights (164 MB)...", step_updates={"tts": "done", "weights": "loading"})
+
+        if os.environ.get("SKIP_MODEL_BOOT") == "1":
+            _set_boot(100, "Local preview ready (SKIP_MODEL_BOOT=1).", step_updates={"weights": "done", "llm": "done"}, ready=True)
+            return
+
+        # Stage 2: Download 164 MB fp16 LG-FWT weights
+        local_ckpt = os.environ.get("LOCAL_WEIGHTS_PATH")
+        if local_ckpt and os.path.exists(local_ckpt):
+            ckpt_path = local_ckpt
+        else:
+            from huggingface_hub import hf_hub_download
+
+            ckpt_path = hf_hub_download(
+                repo_id=WEIGHTS_REPO,
+                filename=WEIGHTS_FILE,
+                token=os.environ.get("HF_TOKEN"),
+            )
+        _set_boot(48, "Loading Qwen/Qwen3-4B + 108 fast-weight modules (bfloat16)...", step_updates={"weights": "done", "llm": "loading"})
+
+        # Stage 3: Load Qwen3-4B + 108 LG-FWT modules in bfloat16
+        cfg = AffectiveConfig(model_name=BASE_MODEL_NAME, kv_cache_mode="sticky")
+        model = AffectiveQwen3ForCausalLM.from_pretrained_v03(
+            cfg,
+            checkpoint_path_or_dir=ckpt_path,
+            device_override="cpu",
+            dtype_override=torch.bfloat16,
+            use_4bit_override=False,
         )
-    print(f"[ZeroGPU Space] Loading {BASE_MODEL_NAME} + LG-FWT (bfloat16 on CPU, ready for H200 ZeroGPU)...", flush=True)
-    cfg = AffectiveConfig(model_name=BASE_MODEL_NAME, kv_cache_mode="sticky")
-    MODEL = AffectiveQwen3ForCausalLM.from_pretrained_v03(
-        cfg,
-        checkpoint_path_or_dir=ckpt_path,
-        device_override="cpu",
-        dtype_override=torch.bfloat16,
-        use_4bit_override=False,
-    )
-    MODEL.eval()
-    print(f"[ZeroGPU Space] Model ready on CPU in {time.time() - t_boot:.1f}s (ready for @spaces.GPU H200)!", flush=True)
+        model.eval()
+
+        # Stage 4: Pre-stage onto ZeroGPU pinned-memory CUDA if supported (shrinks per-turn transfer ~5x!)
+        fast_mig = False
+        zgpu_env = str(os.environ.get("SPACES_ZERO_GPU", "")).lower()
+        if zgpu_env in ("1", "true", "yes") or os.environ.get("ZEROGPU_FAST_MIGRATION") == "1":
+            _set_boot(86, "Pre-staging 8.2 GB weights in ZeroGPU pinned memory for fast H200 swap...")
+            try:
+                model.to("cuda")
+                fast_mig = True
+                print("[Boot] ZeroGPU fast pinned-memory CUDA pre-staging ACTIVE!", flush=True)
+            except Exception as e:
+                print(f"[Boot] ZeroGPU top-level .to('cuda') skipped ({e}); will migrate inside @spaces.GPU.", flush=True)
+
+        MODEL = model
+        elapsed = time.time() - t_boot
+        print(f"[Boot] ALL MODELS READY in {elapsed:.1f}s (fast_migration={fast_mig})!", flush=True)
+        _set_boot(
+            100,
+            f"All models loaded in {elapsed:.0f}s — ready to play!",
+            step_updates={"tts": "done", "weights": "done", "llm": "done"},
+            ready=True,
+            fast_migration=fast_mig,
+        )
+    except Exception as e:
+        traceback.print_exc()
+        _set_boot(100, f"Model load failed: {e}", error=str(e), ready=False)
 
 
-def _axes_to_state_dict(axes8: List[float]) -> Dict[str, Any]:
-    vec = torch.zeros(12, dtype=torch.float32)
-    vec[: min(8, len(axes8))] = torch.tensor(axes8[:8], dtype=torch.float32)
-    return AffectiveState(vector=vec).to_dict()
+threading.Thread(target=_boot_models_background, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -161,15 +235,26 @@ def api_get_meta() -> str:
         d["initial_state"] = _axes_to_state_dict(spec.initial_axes)
         d["default_voice"] = SCENARIO_DEFAULT_VOICES.get(spec.id, VOICE_CATALOG[0]["id"])
         items.append(d)
+    with BOOT_LOCK:
+        boot_snapshot = {
+            "ready": BOOT_STATE["ready"],
+            "progress": BOOT_STATE["progress"],
+            "stage": BOOT_STATE["stage"],
+            "steps": dict(BOOT_STATE["steps"]),
+            "fast_migration": BOOT_STATE["fast_migration"],
+            "error": BOOT_STATE["error"],
+        }
     return json.dumps({
         "scenarios": items,
         "voices": VOICE_CATALOG,
+        "boot": boot_snapshot,
         "status": {
-            "ready": MODEL is not None,
+            "ready": boot_snapshot["ready"],
             "device_short": "ZeroGPU H200 · $0/hr",
             "tts_engine": "kokoro" if TTS.kokoro_ready else "neural_hd",
             "hook_free": True,
             "streaming": True,
+            "fast_migration": boot_snapshot["fast_migration"],
         },
     })
 
@@ -212,11 +297,16 @@ def api_start_game(scenario_id: str, voice_id: str, enable_tts: bool) -> str:
     init_vec[:8] = torch.tensor(spec.initial_axes[:8], dtype=torch.float32)
     init_plan = compute_pacing_plan(AffectiveState(vector=init_vec), MechanismsConfig()).to_dict()
 
-    tts_payload = (
-        TTS.synthesize(spec.opening_line, voice_id=chosen_voice, state=init_state_dict)
-        if enable_tts
-        else {"audio_b64": None, "engine": "muted", "speed": 1.0}
-    )
+    if enable_tts:
+        cache_key = (spec.id, chosen_voice)
+        if cache_key in OPENING_TTS_CACHE:
+            tts_payload = OPENING_TTS_CACHE[cache_key]
+        else:
+            tts_payload = TTS.synthesize(spec.opening_line, voice_id=chosen_voice, state=init_state_dict)
+            if tts_payload.get("audio_b64"):
+                OPENING_TTS_CACHE[cache_key] = tts_payload
+    else:
+        tts_payload = {"audio_b64": None, "engine": "muted", "speed": 1.0}
 
     return json.dumps({
         "session_id": sid,
@@ -252,9 +342,7 @@ def api_play_turn(
 ) -> Iterator[str]:
     try:
         if MODEL is None:
-            # Local preview fallback when SKIP_MODEL_BOOT=1 (verifies SSE streaming locally!)
-            yield json.dumps({"type": "text", "visible_text": "Local preview mode (SKIP_MODEL_BOOT=1)."})
-            yield json.dumps({"error": "Model not loaded (SKIP_MODEL_BOOT=1)."})
+            yield json.dumps({"error": "Models are still loading — please wait a few seconds and try again."})
             return
 
         t0 = time.time()
@@ -270,6 +358,7 @@ def api_play_turn(
         target_dev = "cuda" if torch.cuda.is_available() else "cpu"
         if target_dev == "cuda":
             torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
         if MODEL.device.type != target_dev:
             MODEL.to(target_dev, non_blocking=True)
         t_gpu_ready = int((time.time() - t0) * 1000)
@@ -277,6 +366,7 @@ def api_play_turn(
         history: List[Dict[str, str]] = list(rec.history)
         history.append({"role": "user", "content": user_text.strip()})
 
+        # Restore exact persisted 12D emotional state + Hebbian fast memory F_t from SQLite!
         st = AffectiveLimbicState.from_serializable(rec.state_payload, device=MODEL.device)
         prompt = MODEL._format_messages(history, enable_thinking=False)
 
@@ -286,16 +376,18 @@ def api_play_turn(
 
         pending_tts_buf = ""
         chunk_idx = 0
+        ttft_ms: Optional[int] = None
         ttfa_ms: Optional[int] = None
         last_text_emit = 0.0
         vis_so_far = ""
-        # 1-worker thread pool runs Kokoro CPU synthesis IN PARALLEL while H200 decodes Sentence 2+!
+
+        # Parallel CPU worker synthesizes Kokoro-82M chunks WHILE H200 decodes Sentence 2+!
         tts_pool = ThreadPoolExecutor(max_workers=1)
         tts_queue: List[Tuple[int, str, Future]] = []
 
         def _submit_tts(sentence: str) -> None:
             nonlocal chunk_idx
-            if not enable_tts or not sentence.strip():
+            if not enable_tts or not any(ch.isalnum() for ch in sentence):
                 return
             idx = chunk_idx
             chunk_idx += 1
@@ -309,7 +401,7 @@ def api_play_turn(
                     affective_state=st,
                     user_message_for_appraisal=user_text.strip(),
                     do_sample=True,
-                    max_new_tokens_cap=95,
+                    max_new_tokens_cap=90,
                     think_budget_cap=0,
                 ):
                     kind = ev["event"]
@@ -326,17 +418,17 @@ def api_play_turn(
                             "gpu_move_ms": t_gpu_ready,
                         })
                     elif kind == "delta":
+                        if ttft_ms is None:
+                            ttft_ms = int((time.time() - t0) * 1000)
                         vis_so_far = ev["visible_text"]
                         pending_tts_buf += ev["delta"]
 
-                        # Check if a natural clause/sentence is ready for parallel Kokoro synthesis!
                         chunk_txt, pending_tts_buf = _pop_speakable_chunk(
                             pending_tts_buf, is_first_chunk=(chunk_idx == 0)
                         )
                         if chunk_txt:
                             _submit_tts(chunk_txt)
 
-                        # Emit any completed audio chunk immediately (non-blocking) while GPU keeps decoding!
                         while tts_queue and tts_queue[0][2].done():
                             c_i, c_s, c_fut = tts_queue.pop(0)
                             tts_res = c_fut.result()
@@ -353,9 +445,8 @@ def api_play_turn(
                             })
                             last_text_emit = time.time()
 
-                        # Throttle plain text updates to ~10 Hz so SSE stays silky smooth
                         now = time.time()
-                        if now - last_text_emit >= 0.10:
+                        if now - last_text_emit >= 0.05:
                             yield json.dumps({
                                 "type": "text",
                                 "visible_text": vis_so_far,
@@ -375,14 +466,12 @@ def api_play_turn(
             updated_st: AffectiveLimbicState = final_ev["updated_state"]
             llm_ms = int((time.time() - t0) * 1000)
 
-            # Flush any remaining tail text into TTS (or whole response if <12 chars / fallback)
             tail_txt = pending_tts_buf.strip()
             if not tail_txt and chunk_idx == 0 and response.strip():
                 tail_txt = response.strip()
             if tail_txt:
                 _submit_tts(tail_txt)
 
-            # Yield remaining audio chunks in strict order as soon as each finishes
             while tts_queue:
                 c_i, c_s, c_fut = tts_queue.pop(0)
                 tts_res = c_fut.result()
@@ -415,6 +504,7 @@ def api_play_turn(
             override_strikes=prev_strikes,
         )
 
+        # Persist updated emotional state + fast memory to SQLite for the next turn!
         STORE.save(
             SessionRecord(
                 session_id=session_id,
@@ -438,7 +528,7 @@ def api_play_turn(
         print(
             f"[ZeroGPU Stream] scenario={spec.id} turn={new_turn} dev={target_dev} "
             f"region={aff_dict['region']} jumps={latent_jumps} gpu_move={t_gpu_ready}ms "
-            f"ttfa={ttfa_ms}ms llm={llm_ms}ms total={total_ms}ms chunks={chunk_idx}",
+            f"ttft={ttft_ms}ms ttfa={ttfa_ms}ms llm={llm_ms}ms total={total_ms}ms chunks={chunk_idx}",
             flush=True,
         )
 
@@ -455,6 +545,7 @@ def api_play_turn(
             "game": game_eval,
             "timings_ms": {
                 "gpu_move": t_gpu_ready,
+                "ttft": ttft_ms or llm_ms,
                 "ttfa": ttfa_ms or total_ms,
                 "llm": llm_ms,
                 "total": total_ms,
@@ -486,7 +577,6 @@ with gr.Blocks(title="Affective LLM — 3D Manipulation Arena", css=FULLSCREEN_C
         elem_id="arena-frame-wrap",
     )
 
-    # Hidden API wiring (ZeroGPU grants H200 directly on streaming api_play_turn!)
     with gr.Group(elem_classes=["hidden-api"]):
         in_sc = gr.Textbox()
         in_vo = gr.Textbox()
