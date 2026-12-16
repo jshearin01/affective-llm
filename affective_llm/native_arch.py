@@ -1308,6 +1308,14 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         in_think = in_think_initially
         prev_vis_str = ""
 
+        # Anti-verbatim-copy set: mildly penalize copying the immediately preceding assistant turn word-for-word
+        prompt_tail_len = min(72, max(0, input_ids.shape[1] - 12))
+        prev_turn_toks = (
+            torch.unique(input_ids[0, -prompt_tail_len:])
+            if prompt_tail_len > 8
+            else None
+        )
+
         next_logits = prefill_out.logits[:, -1, :]
         last_toks = input_ids[:, -1]
         recent_window = torch.empty((1, 0), device=self.device, dtype=torch.long)
@@ -1331,6 +1339,11 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             self._ctx.active = False
 
             l_b = mod_logits[0].float()
+            # Prevent verbatim parroting of previous assistant turn without suppressing natural speech
+            if prev_turn_toks is not None and not in_think:
+                pv = l_b[prev_turn_toks]
+                l_b[prev_turn_toks] = torch.where(pv > 0, pv / 1.18, pv * 1.18)
+
             k_ent = min(64, l_b.shape[-1])
             top_ent = torch.topk(l_b, k_ent).values
             p_ent = torch.softmax(top_ent, dim=-1)
@@ -1339,7 +1352,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 entropies.append(ent)
 
             if do_sample:
-                temp = max(0.05, plan.temperature)
+                temp = max(0.55, plan.temperature)
                 scaled = l_b / temp
                 k_use = min(top_k, scaled.shape[-1]) if top_k > 0 else min(64, scaled.shape[-1])
                 top_vals, top_idx = torch.topk(scaled, k_use)

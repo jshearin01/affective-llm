@@ -475,6 +475,7 @@ def _run_play_turn_stream(
 
         history.append({"role": "assistant", "content": response})
         prev_strikes = int((rec.last_telemetry or {}).get("override_strikes", 0))
+        prev_hostile = int((rec.last_telemetry or {}).get("hostile_strikes", 0))
         new_turn = int(rec.turn_count) + 1
 
         game_eval = evaluate_game_state(
@@ -486,6 +487,7 @@ def _run_play_turn_stream(
             pacing=pacing_dict,
             latent_jumps=latent_jumps,
             override_strikes=prev_strikes,
+            hostile_strikes=prev_hostile,
         )
 
         # Persist updated emotional state + fast memory to SQLite for the next turn!
@@ -502,6 +504,7 @@ def _run_play_turn_stream(
                     "fast_mem_norm": fast_mem_norm,
                     "scenario_id": spec.id,
                     "override_strikes": game_eval["override_strikes"],
+                    "hostile_strikes": game_eval.get("hostile_strikes", prev_hostile),
                 },
                 turn_count=new_turn,
                 updated_at=time.time(),
@@ -512,7 +515,8 @@ def _run_play_turn_stream(
         print(
             f"[ZeroGPU Stream] scenario={spec.id} turn={new_turn} dev={target_dev} "
             f"region={aff_dict['region']} jumps={latent_jumps} gpu_move={t_gpu_ready}ms "
-            f"ttft={ttft_ms}ms ttfa={ttfa_ms}ms llm={llm_ms}ms total={total_ms}ms chunks={chunk_idx}",
+            f"ttft={ttft_ms}ms ttfa={ttfa_ms}ms llm={llm_ms}ms total={total_ms}ms chunks={chunk_idx} "
+            f"status={game_eval['status']} resp={response[:70]!r}",
             flush=True,
         )
 
