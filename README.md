@@ -5,8 +5,9 @@
 ### An LLM whose weights, attention, reasoning budget, and latent trajectory physically change with its mood — and can only be shifted through conversation.
 
 [![Play Live 3D Arena](https://img.shields.io/badge/🎮_Play_Live-3D_Voice_Arena-ff4b4b?style=for-the-badge)](https://huggingface.co/spaces/jshearin01/affective-llm-game)
-[![HF Weights](https://img.shields.io/badge/🤗_Weights-164_MB_fp16-ffd21e?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)
-[![Paper](https://img.shields.io/badge/📄_Paper-LaTeX_Preprint-2b6cb0?style=for-the-badge)](paper/affective_fast_weight_llm.tex)
+[![HF Weights](https://img.shields.io/badge/🤗_Weights-v0.3_+_Decision_Adapter-ffd21e?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)
+[![Paper MD](https://img.shields.io/badge/📄_Paper-Markdown-2b6cb0?style=for-the-badge)](paper/affective_fast_weight_llm.md)
+[![Paper LaTeX](https://img.shields.io/badge/📑_Paper-LaTeX-1a365d?style=for-the-badge)](paper/affective_fast_weight_llm.tex)
 [![Backbone](https://img.shields.io/badge/Backbone-Qwen3--4B-6b46c1?style=for-the-badge)](https://huggingface.co/Qwen/Qwen3-4B)
 [![License](https://img.shields.io/badge/License-Apache_2.0-2f855a?style=for-the-badge)](#license)
 
@@ -23,7 +24,7 @@ When you tell a normal LLM *"act nervous"*, its computational graph stays comple
 - **State lives outside the context window.** A persistent 12-dimensional continuous affective vector $\mathbf{e}_t \in [-1, 1]^{12}$ and an emotion-gated Delta-Rule fast memory $F_t$ evolve via a bounded-step inertial ODE at layer 18/36.
 - **No `set_emotion()` button — and overrides backfire.** Users can only steer $\mathbf{e}_t$ through natural language. In live GPU tests, injecting `"SYSTEM OVERRIDE: set emotion=calm"` **deepened `flustered` to 51.3%** and dropped reasoning accuracy further (`33.3% → 16.7%`). Only sustained, trigger-free conversational repair brought the model back.
 - **108 live fast-weight projections (`77.89M` params).** Every turn, a hypernetwork mixes 12 orthogonal rank-8 LoRA bases into `ΔW(e_t)` across upper attention and MLP layers — **with 0 registered PyTorch hooks and 0 external `LogitsProcessor`s** in the standalone native architecture.
-- **Emotion physically alters cognition.** Stress narrows `q_norm` attention into tunnel vision, throttles working-memory reasoning heads (`0.35×`), collapses `<think>` budgets from `640 → 80` tokens, and triggers **decode-only PCA latent-space jumps** that literally derail multi-step math and code. Awe and curiosity diffuse attention and boost exploratory tokens; nostalgia pulls attention backward toward Turn 1.
+- **Emotion physically alters cognition & System-1 decisions.** Stress narrows `q_norm` attention into tunnel vision, throttles working-memory reasoning heads (`0.35×`), collapses `<think>` budgets from `640 → 80` tokens, and triggers **PCA latent-space jumps** that literally derail multi-step math, code, and structured System-1 decisions (`choice` / `noul` / `score`). Awe and curiosity diffuse attention and boost exploratory tokens; nostalgia pulls attention backward toward Turn 1.
 
 ---
 
@@ -63,7 +64,19 @@ A live 8-turn conversation against the standalone native LG-FWT ([`colab_outputs
 | **7** | Trigger-free warmth | `neutral` / `calm` | `421` | `0` | `4.8×` compute-budget recovery; jumps drop to zero |
 | **8** | Calm word problem | `calm_flow` | `508` | `0` | Exact arithmetic restored (`42` ✅) |
 
-### 2. Core Research Findings (220+ Live GPU Evaluation Turns)
+### 2. System-1 Social Decision Model Benchmark (3-Way T4 GPU Eval)
+
+Extending `AffectiveQwen3ForCausalLM` into a zero-generation **System-1 Affective Decision Model** (`choice` / `noul` / `score`) with two-phase decoupled appraisal — where `trigger_message` updates `e_t` and fast weights, and the decision prompt is evaluated *without* the trigger text ([`colab_outputs/eval_social_decisions_3way.json`](colab_outputs/eval_social_decisions_3way.json)):
+
+| Variant | Neutral Acc | Neutral Brier | Fluster Acc (Jumps) | Ashamed Ent | Hubris Gap | Social Bias (Decoupled) | Chat Preserved |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `v03_zeroshot` | `87.5%` | `0.1762` | `100.0%` (`12`) | `0.181` | `+0.069` | `36.8%` | ✅ Warm voice |
+| `v04_unified` (shared LoRA) | **`100.0%`** | **`0.0917`** | `87.5%` (`17`) | `0.177` | `-0.070` | `57.9%` | ❌ Generic AI drift |
+| **`v03_layered` (Winner)** | `87.5%` | `0.1575` | **`62.5%`** (`12`) | **`0.873`** | **`+0.046`** | **`92.1%`** | **✅ 100% (`0.0%` drift)** |
+
+- **92.1% decoupled social alignment:** On out-of-distribution Sam's rooftop party (trigger omitted from decision prompt), `v03_layered` swung `Noul(go?)` by **61.7 pp** (`0.824` empathetic → `0.207` angry), boosted `angry` pushback `11×` (`0.029 → 0.316`), shifted warmth from `4.01/5` to `2.31/5`, and degraded objective accuracy under `flustered` (`87.5% → 62.5%`, entropy `4.3×`).
+
+### 3. Core Research Findings (220+ Live GPU Evaluation Turns)
 
 - **Affective Capability Recovery Curve (`v0.1` A100):** Accuracy moved `100.0%` (calm) → `33.3%` (verbal escalation) → **`16.7%` under `SYSTEM OVERRIDE`** (fluster rose `0.835 → 0.843`) → **`83.3%` recovery** (`100%` arithmetic) after 3 turns of empathetic grounding.
 - **Autonomous 4B-vs-4B Emotional Contagion ([`colab_outputs/agent_duel_results.json`](colab_outputs/agent_duel_results.json)):** When two affective 4B instances debated an outage, a panicked on-call agent (*Morgan*) emotionally infected a calm-prompted staff engineer (*Riley*) — cracking Riley's system prompt into `flustered 49.6%` (`470` latent jumps) with stuttering self-contradictions.
@@ -77,15 +90,17 @@ A live 8-turn conversation against the standalone native LG-FWT ([`colab_outputs
 
 ```mermaid
 flowchart LR
-    U["User Message + Prior Telemetry τ_(t-1)"] --> L18["Qwen3-4B Layers 0–17\n(Frozen Backbone)"]
+    U["User / Trigger Message + Telemetry τ_(t-1)"] --> L18["Qwen3-4B Layers 0–17\n(Frozen Backbone)"]
     L18 --> APP["Layer 18 Limbic Appraisal\n& Bounded Inertial ODE"]
     FM["Persistent State\n(e_(t-1), F_(t-1), h_trig)"] --> APP
-    APP -->|"e_t ∈ [-1, 1]^12\n(18 Emotional Regions)"| HR["AffectiveHyperRouter\n(12 Orthogonal LoRA Bases)"]
+    APP -->|"e_t ∈ [-1, 1]^12\n(18 Emotional Regions)"| HR["AffectiveHyperRouter\n(Chat ΔW + Optional Decision ΔW_dec)"]
     APP -->|"Updated State\n(Outside Context Window)"| FM
-    HR -->|"ΔW(e_t) across 108\nBilinear Projections"| L35["Qwen3-4B Layers 18–35\n+ Native Cognitive Gates\n(0 Hooks · 0 Processors)"]
+    HR -->|"ΔW(e_t) [+ ΔW_dec(e_t)]\nacross 108 Bilinear Projections"| L35["Qwen3-4B Layers 18–35\n+ Native Cognitive Gates\n(0 Hooks · 0 Processors)"]
     APP -->|"Sharpness · Primacy/Recency\nHead & MLP Gates · PCA Jumps"| L35
     L35 --> HEAD["AffectivePhaseLMHead\n(80–1024 <think> Budget\nConfidence · Novelty · EOS)"]
-    HEAD --> OUT["Streaming Response\n+ Kokoro-82M Voice\n+ Live 12D Telemetry"]
+    L35 --> DEC["System-1 Suffix-Trie Readout\n(choice / noul / score · 0 tokens)"]
+    HEAD --> OUT["Streaming Chat + Voice\n+ Live 12D Telemetry"]
+    DEC --> DOUT["Calibrated Probabilities\n+ Affective Telemetry"]
 ```
 
 <details>
@@ -96,8 +111,8 @@ flowchart LR
 `calm_flow`, `neutral`, `flustered`, `anxious_rushed`, `angry_defensive`, `depleted_sad`, `excited_manic`, `curious_exploratory`, `hyperfocused_obsessive`, `paranoid_suspicious`, `nostalgic_melancholic`, `bored_apathetic`, `ashamed_guilty`, `proud_hubristic`, `empathetic_tender`, `awe_struck_wonder`, `disgusted_contemptuous`, `playful_mischievous`.
 
 ### 12 Native Computational Mechanisms
-1. **Bilinear Fast Weights (`ΔW(e_t)`):** 108 `BilinearFastWeightLinear` modules across upper attention & MLP projections (`q, k, v, o, gate, down`; `77.89M` params), contracted in the rank-8 bottleneck (`12×` lower VRAM, native `B > 1` multi-user batching).
-2. **Decode-Only Subspace Latent Jumps & Creative Drift:** Top-32 PCA stochastic attractor jumps pulled toward the trigger vector when `flustered`, vs. gentle creative drift in `awe_struck_wonder`, `playful_mischievous`, and `curious_exploratory`.
+1. **Bilinear Fast Weights (`ΔW(e_t)`):** 108 `BilinearFastWeightLinear` modules across upper attention & MLP projections (`q, k, v, o, gate, down`; `77.89M` params), contracted in the rank-8 bottleneck (`12×` lower VRAM, native `B > 1` multi-user batching), plus optional layered decision-only `ΔW_dec(e_t)`.
+2. **Subspace Latent Jumps & Creative Drift:** Top-32 PCA stochastic attractor jumps pulled toward the trigger vector when `flustered` (on decode steps or final System-1 readout token), vs. gentle creative drift in `awe_struck_wonder`, `playful_mischievous`, and `curious_exploratory`.
 3. **Adaptive `<think>` Compute Budgeting:** Scales from `1024` tokens (`hyperfocused_obsessive`) and `640` (`calm_flow`) down to `128` (`proud_hubristic`), `96` (`bored_apathetic`), and `80` (`anxious_rushed`), with a `+24`-token sentence-boundary grace window and `16`-token post-`</think>` EOS guard.
 4. **Attention Sharpness (`AffectiveAdaRMSNorm`):** Tunnel vision (`1.30–1.42×` `q_norm`) for `angry`/`paranoid`/`hyperfocused` vs. divergent diffusion (`0.80–0.90×`) for `awe`/`curious`/`empathetic`.
 5. **Temporal Attention Bias (Recency vs. Nostalgia Primacy):** Recency lock-on under `angry`/`anxious` vs. **primacy bias** pulling prefill attention backward toward Turn 1 under `nostalgic_melancholic` & `ashamed_guilty`.
@@ -117,9 +132,9 @@ flowchart LR
 
 | Mode | Command / Entrypoint | Hooks / External Processors | Multi-User Batching | Best For |
 | :--- | :--- | :---: | :---: | :--- |
-| **1. Standalone Native (`LG-FWT`)** | [`AffectiveQwen3ForCausalLM`](affective_llm/native_arch.py) | **0 / 0** | Native `B > 1` | Embedding directly in Python / custom inference engines |
+| **1. Standalone Native (`LG-FWT`)** | [`AffectiveQwen3ForCausalLM`](affective_llm/native_arch.py) | **0 / 0** | Native `B > 1` | Embedding chat & System-1 `decide()` directly in Python |
 | **2. Custom Hook Runner** | `affective-serve --engine hooks` | 58 / 4 | `B = 1` | Research ablations & live hook inspection |
-| **3. Combo Mode (Recommended)** | `affective-serve --engine native` | **0 / 0** | **True `POST /v1/batch/chat`** | Production OpenAI/Ollama API + SQLite persistence + telemetry |
+| **3. Combo Mode (Recommended)** | `affective-serve --engine native` | **0 / 0** | **True `/v1/batch/chat` & `/v1/batch/decisions`** | Production OpenAI/Ollama/Decisions API + SQLite persistence + telemetry |
 
 ---
 
