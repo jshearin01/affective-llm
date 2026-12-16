@@ -317,9 +317,7 @@ def api_start_game(scenario_id: str, voice_id: str, enable_tts: bool) -> str:
     })
 
 
-# ZeroGPU Streaming Generator (duration=20 avoids over-reserving ZeroGPU quota!)
-@spaces.GPU(duration=20)
-def api_play_turn(
+def _run_play_turn_stream(
     session_id: str,
     scenario_id: str,
     user_text: str,
@@ -542,16 +540,58 @@ def api_play_turn(
         yield json.dumps({"error": f"{type(e).__name__}: {e}"})
 
 
+@spaces.GPU(duration=20)
+def api_play_turn(
+    session_id: str,
+    scenario_id: str,
+    user_text: str,
+    voice_id: str,
+    enable_tts: bool,
+) -> Iterator[str]:
+    yield from _run_play_turn_stream(session_id, scenario_id, user_text, voice_id, enable_tts)
+
+
 # ---------------------------------------------------------------------------
 # 3. Full-Viewport Gradio 5 App Embedding Our Custom Three.js 3D Arena
 # ---------------------------------------------------------------------------
+# Single-JSON-textbox bridge driven by the same-origin iframe via window.parent.document:
+# clicking Gradio's OWN #gr-btn-turn makes Gradio's Svelte client attach Hugging Face's
+# signed HF Pro ZeroGPU token automatically (never falling back to anonymous IP quota!).
+@spaces.GPU(duration=20)
+def api_play_turn_ui(payload_json: str) -> Iterator[str]:
+    try:
+        req = json.loads(payload_json or "{}")
+        req_id = req.get("req_id", "")
+        seq = 0
+        for frame_str in _run_play_turn_stream(
+            session_id=str(req.get("session_id", "")),
+            scenario_id=str(req.get("scenario_id", "gta_cop")),
+            user_text=str(req.get("user_text", "")),
+            voice_id=str(req.get("voice_id", "")),
+            enable_tts=bool(req.get("enable_tts", True)),
+        ):
+            seq += 1
+            obj = json.loads(frame_str)
+            obj["req_id"] = req_id
+            obj["seq"] = seq
+            yield json.dumps(obj)
+    except Exception as e:
+        traceback.print_exc()
+        yield json.dumps({"error": f"{type(e).__name__}: {e}"})
+
+
 FULLSCREEN_CSS = """
 html, body, .gradio-container, .main, .wrap, .contain {
   margin: 0 !important; padding: 0 !important; max-width: 100vw !important;
   width: 100vw !important; height: 100vh !important; overflow: hidden !important;
   background: #070a12 !important;
 }
-footer, .built-with, .show-api, .hidden-api { display: none !important; }
+footer, .built-with, .show-api { display: none !important; }
+.hidden-api {
+  position: fixed !important; left: -9999px !important; top: -9999px !important;
+  width: 2px !important; height: 2px !important; opacity: 0 !important;
+  overflow: hidden !important; pointer-events: none !important;
+}
 #arena-frame-wrap { width: 100vw !important; height: 100vh !important; border: none !important; padding: 0 !important; margin: 0 !important; }
 """
 
@@ -571,13 +611,18 @@ with gr.Blocks(title="Affective LLM — 3D Manipulation Arena", css=FULLSCREEN_C
         in_tts = gr.Checkbox(value=True)
         out_json = gr.Textbox()
 
+        in_turn_ui = gr.Textbox(elem_id="gr-in-turn")
+        out_turn_ui = gr.Textbox(elem_id="gr-out-turn")
+
         btn_meta = gr.Button()
         btn_start = gr.Button()
         btn_turn = gr.Button()
+        btn_turn_ui = gr.Button(elem_id="gr-btn-turn")
 
         btn_meta.click(api_get_meta, inputs=[], outputs=[out_json], api_name="get_meta")
         btn_start.click(api_start_game, inputs=[in_sc, in_vo, in_tts], outputs=[out_json], api_name="start_game")
         btn_turn.click(api_play_turn, inputs=[in_sid, in_sc, in_msg, in_vo, in_tts], outputs=[out_json], api_name="play_turn")
+        btn_turn_ui.click(api_play_turn_ui, inputs=[in_turn_ui], outputs=[out_turn_ui], api_name="play_turn_ui")
 
 
 if __name__ == "__main__":

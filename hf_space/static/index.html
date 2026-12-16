@@ -1414,9 +1414,98 @@ async function apiStartGame(scenarioId, voiceId, enableTts) {
   return await r.json();
 }
 
+function callGradioParentPlayTurn(payload, onFrame = null) {
+  return new Promise((resolve, reject) => {
+    let pDoc;
+    try {
+      if (!window.parent || window.parent === window) return reject(new Error('NO_PARENT'));
+      pDoc = window.parent.document;
+    } catch {
+      return reject(new Error('NO_PARENT'));
+    }
+
+    const inp = pDoc.querySelector('#gr-in-turn textarea, #gr-in-turn input');
+    const out = pDoc.querySelector('#gr-out-turn textarea, #gr-out-turn input');
+    const btn = pDoc.querySelector('#gr-btn-turn button') || pDoc.querySelector('#gr-btn-turn');
+    if (!inp || !out || !btn) return reject(new Error('NO_PARENT_CONTROLS'));
+
+    const reqId = `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const fullPayload = JSON.stringify({ ...payload, req_id: reqId });
+
+    // Record any pre-existing Gradio toast error text so we only react to NEW errors
+    const getToastError = () => {
+      const toasts = pDoc.querySelectorAll('.toast-body, .toast-text, [data-testid="toast-body"]');
+      for (const t of toasts) {
+        const txt = (t.textContent || '').trim();
+        if (txt) return txt;
+      }
+      return '';
+    };
+    const prevToast = getToastError();
+
+    // Update Svelte reactive Textbox value via native setter + input event
+    const proto = inp.tagName === 'TEXTAREA'
+      ? window.parent.HTMLTextAreaElement.prototype
+      : window.parent.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(inp, fullPayload);
+    else inp.value = fullPayload;
+    inp.dispatchEvent(new window.parent.Event('input', { bubbles: true }));
+    inp.dispatchEvent(new window.parent.Event('change', { bubbles: true }));
+
+    let lastSeq = 0;
+    let done = false;
+    const startedAt = Date.now();
+
+    const finish = (err, val) => {
+      if (done) return;
+      done = true;
+      clearInterval(pollId);
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const pollId = setInterval(() => {
+      if (Date.now() - startedAt > 58000) {
+        return finish(new Error('ZeroGPU request timed out — please retry'));
+      }
+      const toastNow = getToastError();
+      if (toastNow && toastNow !== prevToast && /error|limit|quota|exceeded|failed/i.test(toastNow)) {
+        return finish(new Error(toastNow));
+      }
+      const raw = out.value;
+      if (!raw) return;
+      try {
+        const obj = JSON.parse(raw);
+        if (obj.req_id && obj.req_id !== reqId) return;
+        const seq = Number(obj.seq || 0);
+        if (seq && seq <= lastSeq) return;
+        if (seq) lastSeq = seq;
+
+        if (obj.error) return finish(new Error(obj.error));
+        if (onFrame) onFrame(obj, obj.type === 'final');
+        if (obj.type === 'final') return finish(null, obj);
+      } catch {}
+    }, 25);
+
+    // Click Gradio's OWN Svelte button so Hugging Face attaches the user's HF Pro ZeroGPU token!
+    setTimeout(() => btn.click(), 10);
+  });
+}
+
 async function apiPlayTurn(sessionId, scenarioId, userText, voiceId, enableTts, onFrame = null) {
   if (transportMode === 'gradio') {
-    return await callGradioAPI('play_turn', [sessionId, scenarioId, userText, voiceId, Boolean(enableTts)], onFrame);
+    try {
+      return await callGradioParentPlayTurn(
+        { session_id: sessionId, scenario_id: scenarioId, user_text: userText, voice_id: voiceId, enable_tts: Boolean(enableTts) },
+        onFrame
+      );
+    } catch (e) {
+      if (e && (e.message === 'NO_PARENT' || e.message === 'NO_PARENT_CONTROLS')) {
+        return await callGradioAPI('play_turn', [sessionId, scenarioId, userText, voiceId, Boolean(enableTts)], onFrame);
+      }
+      throw e;
+    }
   }
   return await callFastAPIStream(
     `${REMOTE_API_BASE}/api/game/turn_stream`,
