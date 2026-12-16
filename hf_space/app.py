@@ -194,28 +194,15 @@ def _boot_models_background() -> None:
             use_4bit_override=False,
         )
         model.eval()
-
-        # Stage 4: Pre-stage onto ZeroGPU pinned-memory CUDA if supported (shrinks per-turn transfer ~5x!)
-        fast_mig = False
-        zgpu_env = str(os.environ.get("SPACES_ZERO_GPU", "")).lower()
-        if zgpu_env in ("1", "true", "yes") or os.environ.get("ZEROGPU_FAST_MIGRATION") == "1":
-            _set_boot(86, "Pre-staging 8.2 GB weights in ZeroGPU pinned memory for fast H200 swap...")
-            try:
-                model.to("cuda")
-                fast_mig = True
-                print("[Boot] ZeroGPU fast pinned-memory CUDA pre-staging ACTIVE!", flush=True)
-            except Exception as e:
-                print(f"[Boot] ZeroGPU top-level .to('cuda') skipped ({e}); will migrate inside @spaces.GPU.", flush=True)
-
         MODEL = model
         elapsed = time.time() - t_boot
-        print(f"[Boot] ALL MODELS READY in {elapsed:.1f}s (fast_migration={fast_mig})!", flush=True)
+        print(f"[Boot] ALL MODELS READY in {elapsed:.1f}s (clean CPU state for ZeroGPU H200)!", flush=True)
         _set_boot(
             100,
             f"All models loaded in {elapsed:.0f}s — ready to play!",
             step_updates={"tts": "done", "weights": "done", "llm": "done"},
             ready=True,
-            fast_migration=fast_mig,
+            fast_migration=False,
         )
     except Exception as e:
         traceback.print_exc()
@@ -254,7 +241,6 @@ def api_get_meta() -> str:
             "tts_engine": "kokoro" if TTS.kokoro_ready else "neural_hd",
             "hook_free": True,
             "streaming": True,
-            "fast_migration": boot_snapshot["fast_migration"],
         },
     })
 
@@ -331,8 +317,8 @@ def api_start_game(scenario_id: str, voice_id: str, enable_tts: bool) -> str:
     })
 
 
-# ZeroGPU Streaming Generator: yields state -> live text -> sentence audio chunks -> final!
-@spaces.GPU(duration=45)
+# ZeroGPU Streaming Generator (duration=20 avoids over-reserving ZeroGPU quota!)
+@spaces.GPU(duration=20)
 def api_play_turn(
     session_id: str,
     scenario_id: str,

@@ -1265,42 +1265,58 @@ function _apiHeaders(extra = {}) {
   return ARENA_KEY ? { ...extra, 'X-Arena-Secret': ARENA_KEY } : { ...extra };
 }
 
-async function callGradioAPI(apiName, args = [], onFrame = null) {
-  const postRes = await fetch(`/gradio_api/call/${apiName}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data: args }),
-  });
-  if (!postRes.ok) throw new Error(`Gradio POST ${apiName}: ${postRes.status}`);
-  const { event_id } = await postRes.json();
+const GRADIO_FN_INDEX = { get_meta: 0, start_game: 1, play_turn: 2 };
 
+async function callGradioAPI(apiName, args = [], onFrame = null) {
+  const fnIndex = GRADIO_FN_INDEX[apiName];
+  const sessionHash = (Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 14);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 58000);
+
   try {
-    const sseRes = await fetch(`/gradio_api/call/${apiName}/${event_id}`, { signal: ctrl.signal });
-    if (!sseRes.ok) throw new Error(`Gradio SSE ${apiName}: ${sseRes.status}`);
+    // Use Gradio 5's native queue protocol WITH credentials:'include' so HF Pro ZeroGPU cookies
+    // and exact error messages (instead of opaque /call/ data:null) are always forwarded!
+    const joinRes = await fetch('/gradio_api/queue/join', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: args, fn_index: fnIndex, session_hash: sessionHash }),
+      signal: ctrl.signal,
+    });
+    if (!joinRes.ok) throw new Error(`Gradio queue/join ${apiName}: HTTP ${joinRes.status}`);
+
+    const sseRes = await fetch(`/gradio_api/queue/data?session_hash=${encodeURIComponent(sessionHash)}`, {
+      credentials: 'include',
+      signal: ctrl.signal,
+    });
+    if (!sseRes.ok) throw new Error(`Gradio queue/data ${apiName}: HTTP ${sseRes.status}`);
 
     const reader = sseRes.body.getReader();
     const decoder = new TextDecoder();
     let carry = '';
-    let lastEvent = '';
     let finalPayload = null;
 
     const processLine = (line) => {
-      if (line.startsWith('event:')) {
-        lastEvent = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        const raw = line.slice(5).trim();
-        if (lastEvent === 'error') {
-          throw new Error(raw && raw !== 'null' ? raw : 'ZeroGPU GPU queue/quota error — please retry in a few seconds');
+      if (!line.startsWith('data:')) return;
+      const raw = line.slice(5).trim();
+      if (!raw) return;
+      const msg = JSON.parse(raw);
+
+      if (msg.msg === 'process_generating' && msg.output?.data?.length) {
+        const item = msg.output.data[0];
+        const parsed = typeof item === 'string' ? JSON.parse(item) : item;
+        if (parsed && parsed.error) throw new Error(parsed.error);
+        if (onFrame) onFrame(parsed, false);
+      } else if (msg.msg === 'process_completed') {
+        if (msg.success === false || msg.output?.error) {
+          const errMsg = msg.output?.error || 'ZeroGPU execution failed';
+          throw new Error(errMsg);
         }
-        if (lastEvent === 'generating' || lastEvent === 'complete') {
-          const arr = JSON.parse(raw);
-          const parsed = typeof arr[0] === 'string' ? JSON.parse(arr[0]) : arr[0];
-          if (parsed && parsed.error) throw new Error(parsed.error);
-          if (onFrame) onFrame(parsed, lastEvent === 'complete');
-          if (lastEvent === 'complete') finalPayload = parsed;
-        }
+        const item = msg.output?.data?.[0];
+        const parsed = typeof item === 'string' ? JSON.parse(item) : item;
+        if (parsed && parsed.error) throw new Error(parsed.error);
+        if (onFrame) onFrame(parsed, true);
+        finalPayload = parsed;
       }
     };
 
@@ -1312,7 +1328,10 @@ async function callGradioAPI(apiName, args = [], onFrame = null) {
       while ((nl = carry.indexOf('\n')) !== -1) {
         const line = carry.slice(0, nl).replace(/\r$/, '');
         carry = carry.slice(nl + 1);
-        if (line) processLine(line);
+        if (line) {
+          processLine(line);
+          if (finalPayload !== null) return finalPayload;
+        }
       }
     }
     if (carry.trim()) processLine(carry.trim());
