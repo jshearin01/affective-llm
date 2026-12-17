@@ -10,7 +10,7 @@ suggested_hardware: zero-a10g
 models:
   - Qwen/Qwen3-4B
   - jshearin01/affective-qwen3-4b-lg-fwt
-short_description: State Shift: voice game powered by Affective Qwen3-4B.
+short_description: State Shift — voice game powered by Affective Qwen3-4B.
 pinned: false
 license: apache-2.0
 ---
