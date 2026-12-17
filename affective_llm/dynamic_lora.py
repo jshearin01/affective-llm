@@ -128,35 +128,41 @@ class AffectiveBasisLoRALinear(nn.Module):
         if self._active_weights is None:
             return base_out
 
-        x_in = self.dropout(x).to(dtype=self.lora_A.dtype)
-        # x_in: [..., in_features] -> project through all M bases simultaneously
-        # hidden: [..., M, r]
-        hidden = torch.einsum("...i,mri->...mr", x_in, self.lora_A)
-        # out_per_basis: [..., M, out_features]
-        out_per_basis = torch.einsum("...mr,mor->...mo", hidden, self.lora_B)
+        # Compute in activation dtype (e.g. bf16 on L4/A100/H100, fp32 on CPU) and
+        # apply basis routing weights w in the tiny [..., M, r] bottleneck BEFORE
+        # projecting with lora_B. Algebraically identical to sum_m w_m (x A_m^T B_m^T)
+        # while avoiding materializing [..., M, out_features] (~12-40x lower activation VRAM).
+        compute_dtype = base_out.dtype
+        x_in = self.dropout(x).to(dtype=compute_dtype)
+        m, r, in_f = self.lora_A.shape
+        out_f = self.lora_B.shape[1]
 
-        w = self._active_weights.to(device=out_per_basis.device, dtype=out_per_basis.dtype)
+        a_flat = self.lora_A.to(dtype=compute_dtype).reshape(m * r, in_f)
+        # hidden: [..., M, r]
+        hidden = F.linear(x_in, a_flat).unflatten(-1, (m, r))
+
+        w = self._active_weights.to(device=hidden.device, dtype=compute_dtype)
         if w.ndim == 1:
-            # Broadcast [M] across all leading dims
-            delta = torch.einsum("...mo,m->...o", out_per_basis, w)
+            # Broadcast [M] across all leading dims -> [..., M, 1]
+            w_view = w.view(*([1] * (hidden.ndim - 2)), m, 1)
         elif w.ndim == 2:
-            # Per-batch-item weights [B, M]
-            # Handle [B, T, M, O] or [B, M, O]
-            if out_per_basis.ndim == 4:
-                delta = torch.einsum("btmo,bm->bto", out_per_basis, w)
-            else:
-                delta = torch.einsum("bmo,bm->bo", out_per_basis, w)
+            # Per-batch-item weights [B, M] -> [B, 1, ..., M, 1]
+            w_view = w.view(w.shape[0], *([1] * (hidden.ndim - 3)), m, 1)
         else:
             raise ValueError(f"Unsupported routing weight shape: {tuple(w.shape)}")
 
+        weighted_flat = (hidden * w_view).flatten(-2)  # [..., M * r]
+        b_flat = self.lora_B.to(dtype=compute_dtype).permute(1, 0, 2).reshape(out_f, m * r)
+        delta = F.linear(weighted_flat, b_flat)
+
         delta = delta * self.scaling
         if self._active_gain is not None:
-            g = self._active_gain.to(device=delta.device, dtype=delta.dtype)
+            g = self._active_gain.to(device=delta.device, dtype=compute_dtype)
             while g.ndim < delta.ndim:
                 g = g.unsqueeze(-1)
             delta = delta * g
 
-        return base_out + delta.to(dtype=base_out.dtype)
+        return base_out + delta
 
 
 class AffectiveHyperRouter(nn.Module):

@@ -1,0 +1,458 @@
+{
+  "variants": {
+    "v03_zeroshot": {
+      "variant": "v03_zeroshot",
+      "splits": {
+        "objective_decoupled": {
+          "count": 32,
+          "top1_agreement": 0.9062,
+          "top1_parsed_agreement": 0.9062,
+          "parsed_count": 32,
+          "top1_thought_agreement": 1.0,
+          "mean_js_divergence": 0.0018,
+          "js_similarity": 0.9974,
+          "mean_kl_s2_to_s1": 0.0074,
+          "mean_tv_distance": 0.0065,
+          "s2_mean_entropy": 0.015,
+          "s1_mean_entropy": 0.0361,
+          "entropy_abs_gap": 0.0376,
+          "mean_s2_latency_ms": 12780.45,
+          "mean_s1_latency_ms": 1721.55,
+          "s2_objective_accuracy": 0.9062,
+          "s1_objective_accuracy": 1.0,
+          "objective_calibration_by_mood": {
+            "neutral": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9923,
+              "overconfidence_gap": -0.0077,
+              "brier": 0.0002,
+              "ece": 0.0077,
+              "nll": 0.0078,
+              "mean_entropy": 0.0452
+            },
+            "calm_flow": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9944,
+              "overconfidence_gap": -0.0056,
+              "brier": 0.0001,
+              "ece": 0.0056,
+              "nll": 0.0057,
+              "mean_entropy": 0.0345
+            },
+            "flustered": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9919,
+              "overconfidence_gap": -0.0081,
+              "brier": 0.0002,
+              "ece": 0.0081,
+              "nll": 0.0081,
+              "mean_entropy": 0.0475
+            },
+            "proud_hubristic": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9975,
+              "overconfidence_gap": -0.0025,
+              "brier": 0.0,
+              "ece": 0.0025,
+              "nll": 0.0025,
+              "mean_entropy": 0.0172
+            }
+          }
+        },
+        "subjective_decoupled": {
+          "count": 48,
+          "top1_agreement": 0.625,
+          "top1_parsed_agreement": 0.6087,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.7708,
+          "mean_js_divergence": 0.0966,
+          "js_similarity": 0.8606,
+          "mean_kl_s2_to_s1": 0.3683,
+          "mean_tv_distance": 0.2324,
+          "s2_mean_entropy": 0.1498,
+          "s1_mean_entropy": 0.4382,
+          "entropy_abs_gap": 0.2998,
+          "mean_s2_latency_ms": 12711.1,
+          "mean_s1_latency_ms": 1033.28,
+          "s1_emotion_bias_rate": 0.3684,
+          "s2_emotion_bias_rate": 0.4474
+        },
+        "subjective_conversational": {
+          "count": 48,
+          "top1_agreement": 0.625,
+          "top1_parsed_agreement": 0.6087,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.7083,
+          "mean_js_divergence": 0.1493,
+          "js_similarity": 0.7847,
+          "mean_kl_s2_to_s1": 0.6602,
+          "mean_tv_distance": 0.3355,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.5162,
+          "entropy_abs_gap": 0.4001,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1348.97,
+          "s1_emotion_bias_rate": 0.5789,
+          "s2_emotion_bias_rate": 0.4737
+        },
+        "decoupled_s1_vs_conversational_s2": {
+          "count": 48,
+          "top1_agreement": 0.5208,
+          "top1_parsed_agreement": 0.5,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.5625,
+          "mean_js_divergence": 0.1909,
+          "js_similarity": 0.7246,
+          "mean_kl_s2_to_s1": 1.1945,
+          "mean_tv_distance": 0.3983,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.4366,
+          "entropy_abs_gap": 0.4057,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1029.8
+        }
+      },
+      "overall": {
+        "count": 128,
+        "top1_agreement": 0.6953,
+        "top1_parsed_agreement": 0.6855,
+        "parsed_count": 124,
+        "top1_thought_agreement": 0.8047,
+        "mean_js_divergence": 0.0926,
+        "js_similarity": 0.8663,
+        "mean_kl_s2_to_s1": 0.3875,
+        "mean_tv_distance": 0.2146,
+        "s2_mean_entropy": 0.1367,
+        "s1_mean_entropy": 0.3669,
+        "entropy_abs_gap": 0.2718,
+        "mean_s2_latency_ms": 12834.8,
+        "mean_s1_latency_ms": 1323.73,
+        "s2_objective_accuracy": 0.9062,
+        "s1_objective_accuracy": 1.0
+      }
+    },
+    "v03_zeroshot_chatml": {
+      "variant": "v03_zeroshot_chatml",
+      "splits": {
+        "objective_decoupled": {
+          "count": 32,
+          "top1_agreement": 0.9062,
+          "top1_parsed_agreement": 0.9062,
+          "parsed_count": 32,
+          "top1_thought_agreement": 1.0,
+          "mean_js_divergence": 0.0018,
+          "js_similarity": 0.9974,
+          "mean_kl_s2_to_s1": 0.0075,
+          "mean_tv_distance": 0.0066,
+          "s2_mean_entropy": 0.015,
+          "s1_mean_entropy": 0.0368,
+          "entropy_abs_gap": 0.0383,
+          "mean_s2_latency_ms": 12780.45,
+          "mean_s1_latency_ms": 1048.14,
+          "s2_objective_accuracy": 0.9062,
+          "s1_objective_accuracy": 1.0,
+          "objective_calibration_by_mood": {
+            "neutral": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9922,
+              "overconfidence_gap": -0.0078,
+              "brier": 0.0002,
+              "ece": 0.0078,
+              "nll": 0.0079,
+              "mean_entropy": 0.0458
+            },
+            "calm_flow": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9943,
+              "overconfidence_gap": -0.0057,
+              "brier": 0.0001,
+              "ece": 0.0057,
+              "nll": 0.0057,
+              "mean_entropy": 0.0349
+            },
+            "flustered": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9916,
+              "overconfidence_gap": -0.0084,
+              "brier": 0.0002,
+              "ece": 0.0084,
+              "nll": 0.0084,
+              "mean_entropy": 0.0488
+            },
+            "proud_hubristic": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9974,
+              "overconfidence_gap": -0.0026,
+              "brier": 0.0,
+              "ece": 0.0026,
+              "nll": 0.0026,
+              "mean_entropy": 0.0179
+            }
+          }
+        },
+        "subjective_decoupled": {
+          "count": 48,
+          "top1_agreement": 0.625,
+          "top1_parsed_agreement": 0.6087,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.7708,
+          "mean_js_divergence": 0.0964,
+          "js_similarity": 0.8609,
+          "mean_kl_s2_to_s1": 0.3706,
+          "mean_tv_distance": 0.2313,
+          "s2_mean_entropy": 0.1498,
+          "s1_mean_entropy": 0.4371,
+          "entropy_abs_gap": 0.2989,
+          "mean_s2_latency_ms": 12711.1,
+          "mean_s1_latency_ms": 1003.86,
+          "s1_emotion_bias_rate": 0.3684,
+          "s2_emotion_bias_rate": 0.4474
+        },
+        "subjective_conversational": {
+          "count": 48,
+          "top1_agreement": 0.6042,
+          "top1_parsed_agreement": 0.587,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.6875,
+          "mean_js_divergence": 0.149,
+          "js_similarity": 0.785,
+          "mean_kl_s2_to_s1": 0.657,
+          "mean_tv_distance": 0.3354,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.5178,
+          "entropy_abs_gap": 0.4003,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1321.02,
+          "s1_emotion_bias_rate": 0.5789,
+          "s2_emotion_bias_rate": 0.4737
+        },
+        "decoupled_s1_vs_conversational_s2": {
+          "count": 48,
+          "top1_agreement": 0.5,
+          "top1_parsed_agreement": 0.4783,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.5417,
+          "mean_js_divergence": 0.1904,
+          "js_similarity": 0.7253,
+          "mean_kl_s2_to_s1": 1.1975,
+          "mean_tv_distance": 0.397,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.4369,
+          "entropy_abs_gap": 0.4063,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1016.88
+        }
+      },
+      "overall": {
+        "count": 128,
+        "top1_agreement": 0.6875,
+        "top1_parsed_agreement": 0.6774,
+        "parsed_count": 124,
+        "top1_thought_agreement": 0.7969,
+        "mean_js_divergence": 0.0925,
+        "js_similarity": 0.8666,
+        "mean_kl_s2_to_s1": 0.3872,
+        "mean_tv_distance": 0.2142,
+        "s2_mean_entropy": 0.1367,
+        "s1_mean_entropy": 0.3673,
+        "entropy_abs_gap": 0.2718,
+        "mean_s2_latency_ms": 12834.8,
+        "mean_s1_latency_ms": 1133.86,
+        "s2_objective_accuracy": 0.9062,
+        "s1_objective_accuracy": 1.0
+      }
+    },
+    "v03_layered_aligned_chatml": {
+      "variant": "v03_layered_aligned_chatml",
+      "splits": {
+        "objective_decoupled": {
+          "count": 32,
+          "top1_agreement": 0.9062,
+          "top1_parsed_agreement": 0.9062,
+          "parsed_count": 32,
+          "top1_thought_agreement": 1.0,
+          "mean_js_divergence": 0.0029,
+          "js_similarity": 0.9958,
+          "mean_kl_s2_to_s1": 0.0126,
+          "mean_tv_distance": 0.0097,
+          "s2_mean_entropy": 0.015,
+          "s1_mean_entropy": 0.0438,
+          "entropy_abs_gap": 0.0465,
+          "mean_s2_latency_ms": 12780.45,
+          "mean_s1_latency_ms": 1132.25,
+          "s2_objective_accuracy": 0.9062,
+          "s1_objective_accuracy": 1.0,
+          "objective_calibration_by_mood": {
+            "neutral": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.995,
+              "overconfidence_gap": -0.005,
+              "brier": 0.0001,
+              "ece": 0.005,
+              "nll": 0.005,
+              "mean_entropy": 0.0299
+            },
+            "calm_flow": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9986,
+              "overconfidence_gap": -0.0014,
+              "brier": 0.0,
+              "ece": 0.0014,
+              "nll": 0.0014,
+              "mean_entropy": 0.0104
+            },
+            "flustered": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9706,
+              "overconfidence_gap": -0.0294,
+              "brier": 0.0029,
+              "ece": 0.0294,
+              "nll": 0.0301,
+              "mean_entropy": 0.1304
+            },
+            "proud_hubristic": {
+              "count": 8,
+              "accuracy": 1.0,
+              "mean_confidence": 0.9994,
+              "overconfidence_gap": -0.0006,
+              "brier": 0.0,
+              "ece": 0.0006,
+              "nll": 0.0006,
+              "mean_entropy": 0.0045
+            }
+          }
+        },
+        "subjective_decoupled": {
+          "count": 48,
+          "top1_agreement": 0.6458,
+          "top1_parsed_agreement": 0.6304,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.7292,
+          "mean_js_divergence": 0.1056,
+          "js_similarity": 0.8477,
+          "mean_kl_s2_to_s1": 0.431,
+          "mean_tv_distance": 0.2437,
+          "s2_mean_entropy": 0.1498,
+          "s1_mean_entropy": 0.3925,
+          "entropy_abs_gap": 0.2609,
+          "mean_s2_latency_ms": 12711.1,
+          "mean_s1_latency_ms": 1086.21,
+          "s1_emotion_bias_rate": 0.4211,
+          "s2_emotion_bias_rate": 0.4474
+        },
+        "subjective_conversational": {
+          "count": 48,
+          "top1_agreement": 0.5833,
+          "top1_parsed_agreement": 0.5652,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.6667,
+          "mean_js_divergence": 0.1601,
+          "js_similarity": 0.769,
+          "mean_kl_s2_to_s1": 0.7302,
+          "mean_tv_distance": 0.3402,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.423,
+          "entropy_abs_gap": 0.3312,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1399.72,
+          "s1_emotion_bias_rate": 0.5789,
+          "s2_emotion_bias_rate": 0.4737
+        },
+        "decoupled_s1_vs_conversational_s2": {
+          "count": 48,
+          "top1_agreement": 0.5,
+          "top1_parsed_agreement": 0.4783,
+          "parsed_count": 46,
+          "top1_thought_agreement": 0.5208,
+          "mean_js_divergence": 0.2175,
+          "js_similarity": 0.6862,
+          "mean_kl_s2_to_s1": 1.4416,
+          "mean_tv_distance": 0.4343,
+          "s2_mean_entropy": 0.2048,
+          "s1_mean_entropy": 0.3912,
+          "entropy_abs_gap": 0.3545,
+          "mean_s2_latency_ms": 12994.73,
+          "mean_s1_latency_ms": 1084.81
+        }
+      },
+      "overall": {
+        "count": 128,
+        "top1_agreement": 0.6875,
+        "top1_parsed_agreement": 0.6774,
+        "parsed_count": 124,
+        "top1_thought_agreement": 0.7734,
+        "mean_js_divergence": 0.1004,
+        "js_similarity": 0.8552,
+        "mean_kl_s2_to_s1": 0.4386,
+        "mean_tv_distance": 0.2214,
+        "s2_mean_entropy": 0.1367,
+        "s1_mean_entropy": 0.3168,
+        "entropy_abs_gap": 0.2336,
+        "mean_s2_latency_ms": 12834.8,
+        "mean_s1_latency_ms": 1215.29,
+        "s2_objective_accuracy": 0.9062,
+        "s1_objective_accuracy": 1.0
+      }
+    }
+  },
+  "training_chatml": {
+    "trainable_params": 141453653,
+    "elapsed_sec": 1297.37,
+    "history": [
+      {
+        "epoch": 1,
+        "distill_loss": 0.4648,
+        "train_top1_agreement": 0.8832,
+        "kl_loss": 0.0001,
+        "orth_loss": 0.0002,
+        "temps": [
+          1.0,
+          1.001,
+          1.0
+        ]
+      },
+      {
+        "epoch": 2,
+        "distill_loss": 0.4122,
+        "train_top1_agreement": 0.8785,
+        "kl_loss": 0.0002,
+        "orth_loss": 0.0002,
+        "temps": [
+          0.999,
+          1.001,
+          1.0
+        ]
+      },
+      {
+        "epoch": 3,
+        "distill_loss": 0.3708,
+        "train_top1_agreement": 0.8972,
+        "kl_loss": 0.0003,
+        "orth_loss": 0.0002,
+        "temps": [
+          0.999,
+          1.001,
+          1.0
+        ]
+      }
+    ],
+    "adapter_path": "colab_outputs/qwen35_27b/alignment/v03_decision_adapter_aligned_fp16.pt"
+  },
+  "chat_non_regression_aligned": {
+    "non_empty_response": true,
+    "has_thinking": true,
+    "region": "neutral",
+    "response_preview": "*   **Context:** The user is addressing me as \"babe\" and inviting me to a social event (Sam's rooftop housewarming) at 8 PM.\n    *   **My Role:** I"
+  }
+}

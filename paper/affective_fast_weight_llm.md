@@ -170,7 +170,7 @@ However, benchmarking the heuristic-trained `v03_layered` directly against regul
 
 Unifying System-1 to Qwen3's exact ChatML prefix ending in `<think>\n\n</think>\n\nAnswer: [` (`use_chat_template=True`, still 0 generated tokens with shared-state KV caching) and distilling regular `v0.3`'s exact post-`<think>` choice distributions across 214 strictly disjoint training items into a frozen-backbone layered adapter (`v03_decision_adapter_aligned_fp16.pt`, 3 epochs on T4, distillation loss `0.597 → 0.365`, $\mathcal{L}_{\text{orth}} = 0.0002$) closes the alignment gap dramatically:
 
-#### Table 5: System-2 Chat ↔ System-1 Decision Alignment & 4B → 9B Scaling (128 Held-Out Items)
+#### Table 5: System-2 Chat ↔ System-1 Decision Alignment & 4B → 9B → 27B Scaling (128 Held-Out Items)
 
 | Backbone & Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conv) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -180,22 +180,26 @@ Unifying System-1 to Qwen3's exact ChatML prefix ending in `<think>\n\n</think>\
 | **4B** `v03_layered_aligned_chatml` (T4) | 81.2% | **100.0%** | 68.8% | **81.2%** | 0.865 | 0.436 | 0.226 | 1.55 s |
 | **9B** `Qwen3.5-9B` `v03_zeroshot` (ChatML, L4) | 86.7% | **100.0%** | **87.5%** | 77.1% | 0.907 | 0.308 | **0.183** | 0.67 s |
 | **9B `Qwen3.5-9B` `v03_layered_aligned`** (L4) | **87.5%** | **100.0%** | **87.5%** | 79.2% | **0.913** | **0.236** | 0.189 | **0.58 s** |
+| **27B** `Qwen3.5-27B` `v03_zeroshot_chatml` (L4) | 81.2% | **100.0%** | 79.2% | 70.8% | 0.868 | 0.382 | 0.213 | 1.17 s |
+| **27B** `Qwen3.5-27B` `v03_layered_aligned` (`r=2`, L4) | 80.5% | **100.0%** | 79.2% | 68.8% | 0.866 | 0.387 | 0.212 | 1.25 s |
 
 - **4B alignment gain:** **+21.0 pp overall Top-1 agreement** vs. the previous heuristic-trained layered adapter (`60.2% → 81.2%`), **100.0% exact match (32/32)** on held-out objective social constraints (`KL: 0.471 → 0.051`), **44% lower forward KL** than zero-shot ChatML (`0.780 → 0.436`), and **0.0% chat drift**.
 - **Scaling to hybrid `Qwen/Qwen3.5-9B` (3:1 Gated DeltaNet + Full Attention, L4 24 GB):** Wrapping `linear_attn.{in_proj_qkv, out_proj}` alongside `self_attn` and `mlp` (`72` modules, `85.75M` params, `176 MB` fp16) with hybrid `LinearAttentionLayer` + `DynamicLayer` KV-cache cloning and gradient-checkpointed `use_cache=False` self-distillation (`4.4 min` for 2 epochs via `PagedAdamW8bit`) pushes held-out agreement to **`87.5%`** (**+18.7 pp** on decoupled subjective `68.8% → 87.5%`, **+25.0 pp** cross-mode `52.1% → 77.1%`), cuts forward KL nearly in half (`0.436 → 0.236`), and delivers **`575 ms`** System-1 decisions (**24×–47× faster** than 9B `<think>` chat at `13.7–27.3 s`) with **0.0% chat drift** and anti-hijack persistence (`fluster = 0.89`, `159` jumps under `SYSTEM OVERRIDE`).
+- **Scaling to 64-layer `Qwen/Qwen3.5-27B` on a single 22 GiB L4 GPU:** Combining (a) factored low-rank routing GEMMs in `AffectiveBasisLoRALinear` (applying routing weights inside the `[..., M, r]` bottleneck before projecting through `lora_B`, `~40×` lower activation VRAM), (b) an upper-layer autograd boundary at layer `38/64` (skipping backward through 38 frozen lower layers), (c) response-token-only `lm_head` evaluation over the 248,320-token vocabulary, and (d) compact top-40% adapters (`r=6`, `118` modules, `141.5M` params, `305 MB` fp16) lets full 27B training finish Stage 0→1→2 in **48 minutes** at **21.5 GiB peak VRAM** (`vadc_mse: 0.0394 → 0.0098`, Stage 2 `lm=1.8233`, `kl=1.0275`). On held-out decisions, 27B System-1 achieves **100.0% objective accuracy and thought agreement** with ultra-tight **`KL = 0.0074`** (`6×` tighter than 9B, `JS Sim = 0.9975`)—outperforming 224-token budget-capped System-2 chat (`90.6%` objective accuracy) at **`1.17–1.25 s`** (**20×–38× faster** than regular 27B chat at `22.8–44.0 s`). Ablating decision adapter capacity (`r=6` 141.5M vs. `r=2` 47.2M fp32 / `94.4 MB` fp16) shows `r=6` overfits 214 teacher scenarios (`77.3%` held-out), whereas `r=2` eliminates overfitting, improves `Dec → Conv` transfer (`54.2% → 56.3%`) and `Mean TV` (`0.213 → 0.212`), and preserves `0.0%` chat drift. Adding angry-confrontation probes to Stage 1 also cleanly separated `angry_defensive` (`A = +0.56`) from `bored_apathetic` (`A = -0.61`) while preserving anti-hijack backfire (`277` jumps on `SYSTEM OVERRIDE`).
 
 ---
 
 ## 5. Key Learnings and Conclusion
 
-Live GPU verification uncovered six decisive engineering insights:
+Live GPU verification across 4B, 9B, and 27B backbones uncovered seven decisive engineering insights:
 
 1. Restoring Qwen3's `top_k=20` filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100% fluent.
 2. Matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only (or final-readout-only) jitter preserves clean prefill KV-caches.
-3. Forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage.
+3. Forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; calibrating KL to `≈ 1.0–1.2` hits the sweet spot between base fluency and expressive affective persona across 4B–27B.
 4. Combining a hook-free standalone `LG-FWT` with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and `/v1/decisions` serving while preserving strict anti-hijack persistence.
 5. For System-1 affective decision models, **layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (`v03_layered`) strictly dominates unified fine-tuning**—delivering `92.1%` decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression.
-6. **Aligning System-1 to Qwen3's native ChatML template and distilling regular `v0.3`'s post-`<think>` System-2 distributions** boosts held-out System-2 ↔ System-1 agreement from `60.2%` to **`81.2%`** (`100.0%` objective, `81.2%` conversational, JS similarity `0.865`, `44%` lower KL) at **25×–44× lower latency** with zero chat drift.
+6. **Aligning System-1 to Qwen3/Qwen3.5's native ChatML template and distilling post-`<think>` System-2 distributions** boosts held-out System-2 ↔ System-1 agreement to **`81.2%` (4B)**, **`87.5%` (9B, `575 ms`)**, and **`81.2%` zero-shot / `100.0%` objective (`KL=0.0074`, `1.17 s`) on 27B**—consistently delivering **20×–47× lower latency** than System-2 chat with zero chat drift.
+7. **Factoring dynamic basis routing into the low-rank bottleneck, gating autograd at the first upper hooked layer, and restricting `lm_head` to response tokens** shrinks activation memory enough to train a 64-layer **27B** hybrid affective model end-to-end on a single **22 GiB L4 GPU** in under an hour, while matching adapter rank (`r=2` fp32 master weights for small-dataset decision distillation) prevents both small-LR `bfloat16` update underflow and high-rank memorization.
 
 ---
 

@@ -74,25 +74,31 @@ def compute_state_consistency_loss(
 
 def compute_base_kl_loss(
     lora_logits: torch.Tensor,
-    base_logits: torch.Tensor,
+    base_resp_logits: torch.Tensor,
     labels: torch.Tensor,
     temperature: float = 1.5,
 ) -> torch.Tensor:
     """Token-level forward KL(p_base || p_lora) on response tokens (labels != -100).
 
-    Anchors the Dynamic LoRA distribution to frozen Qwen3-4B so the 12 bases learn
+    Anchors the Dynamic LoRA distribution to the frozen base model so the 12 bases learn
     domain-invariant emotional steering without overwriting base fluency or world knowledge.
     """
-    # Shift logits & labels by 1 for causal LM alignment
-    shift_lora = lora_logits[:, :-1, :].float()
-    shift_base = base_logits[:, :-1, :].float()
     shift_labels = labels[:, 1:]
     mask = shift_labels != -100
     if not mask.any():
         return lora_logits.new_zeros((), dtype=torch.float32)
 
-    l_tok = shift_lora[mask] / temperature
-    b_tok = shift_base[mask] / temperature
+    # Mask BEFORE casting to fp32 to avoid allocating full-sequence [1, T, V] fp32 tensors
+    l_tok = (
+        lora_logits.float() / temperature
+        if lora_logits.ndim == 2
+        else lora_logits[:, :-1, :][mask].float() / temperature
+    )
+    b_tok = (
+        base_resp_logits.float() / temperature
+        if base_resp_logits.ndim == 2
+        else base_resp_logits[:, :-1, :][mask].float() / temperature
+    )
     log_p_lora = F.log_softmax(l_tok, dim=-1)
     p_base = F.softmax(b_tok, dim=-1)
     kl = F.kl_div(log_p_lora, p_base, reduction="batchmean") * (temperature**2)
@@ -137,12 +143,33 @@ def run_stage2(
             else:
                 torch.nn.init.zeros_(p)
 
+    from affective_llm.dynamic_lora import get_transformer_layers
+
+    grad_boundary_handle = None
     if hw["gradient_checkpointing"] and hasattr(agent.model, "gradient_checkpointing_enable"):
         try:
             agent.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         except TypeError:
             agent.model.gradient_checkpointing_enable()
-        if hasattr(agent.model, "enable_input_require_grads"):
+        # Only enable autograd starting at the FIRST LoRA-hooked layer so all frozen lower
+        # layers skip backward computation and checkpoint activation storage (~2.5x faster, ~3GB less VRAM).
+        hooked_layers = sorted(agent.lora_controller.modules_by_layer.keys())
+        if hooked_layers:
+            first_hooked = hooked_layers[0]
+            layers = get_transformer_layers(agent.model)
+            print(
+                f"[Stage 2 v0.3] Upper-layer grad boundary at layer {first_hooked}/{len(layers)} "
+                f"(skipping backward through frozen layers 0..{first_hooked - 1})",
+                flush=True,
+            )
+
+            def _enable_grad_hook(_mod, args):
+                if args and torch.is_tensor(args[0]) and not args[0].requires_grad:
+                    return (args[0].detach().requires_grad_(True),) + args[1:]
+                return args
+
+            grad_boundary_handle = layers[first_hooked].register_forward_pre_hook(_enable_grad_hook)
+        elif hasattr(agent.model, "enable_input_require_grads"):
             agent.model.enable_input_require_grads()
 
     # Freeze Stage 1 appraisal & dynamics so they act as a fixed critic
@@ -165,14 +192,21 @@ def run_stage2(
 
     from affective_llm.config import build_scaled_optimizer
 
+    use_bf16_params = hw["dtype"] == torch.bfloat16 and hw["device"] == "cuda"
     trainable = agent.lora_controller.trainable_parameters()
     for p in trainable:
-        if p.dtype == torch.float16:
+        if use_bf16_params:
+            p.data = p.data.to(torch.bfloat16)
+        elif p.dtype == torch.float16:
             p.data = p.data.float()
         p.requires_grad_(True)
+    # Keep tiny HyperRouter in fp32 for stable routing logits
+    for p in agent.lora_controller.router.parameters():
+        p.data = p.data.float()
     n_trainable = sum(p.numel() for p in trainable)
     print(
-        f"[Stage 2 v0.3] Training {n_trainable:,} Dynamic LoRA ({cfg.lora.num_bases} bases) + HyperRouter params "
+        f"[Stage 2 v0.3] Training {n_trainable:,} Dynamic LoRA ({cfg.lora.num_bases} bases, "
+        f"{'bf16' if use_bf16_params else 'fp32'}) + HyperRouter params "
         f"| kl_weight={kl_weight} (neutral x{neutral_kl_multiplier}) | state_cons={state_consistency_weight}",
         flush=True,
     )
@@ -183,10 +217,17 @@ def run_stage2(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_opt_steps, eta_min=lr * 0.1)
     k_interp = cfg.manifold.interpretable_dim
 
+    # Prefer direct transformer-body + response-token-only lm_head evaluation to avoid
+    # allocating full-sequence [1, T, vocab_size] logits over masked prompt tokens (~1-1.5GB saved on 27B).
+    backbone = getattr(agent.model, "model", None)
+    lm_head = getattr(agent.model, "lm_head", None)
+    use_response_only_lm_head = backbone is not None and lm_head is not None
+
     agent.model.train()
     agent.lora_controller.router.train()
 
-    for epoch in range(1, epochs + 1):
+    try:
+      for epoch in range(1, epochs + 1):
         rng = random.Random(100 + epoch)
         rng.shuffle(examples)
         optimizer.zero_grad()
@@ -204,13 +245,24 @@ def run_stage2(
             used_steps += 1
             input_ids = input_ids.unsqueeze(0).to(agent.device)
             labels = labels.unsqueeze(0).to(agent.device)
+            resp_mask = labels[:, 1:] != -100
+            if not resp_mask.any():
+                continue
+            target_toks = labels[:, 1:][resp_mask]
 
-            # Frozen base reference logits for KL anchor (zero extra VRAM via no_grad)
-            base_logits = None
+            # Frozen base reference logits for KL anchor (response tokens only)
+            base_resp_logits = None
             if kl_weight > 0.0:
                 agent.lora_controller.clear_state()
                 with torch.no_grad():
-                    base_logits = agent.model(input_ids=input_ids, use_cache=False).logits.detach()
+                    if use_response_only_lm_head:
+                        h_base = backbone(input_ids=input_ids, use_cache=False).last_hidden_state
+                        base_resp_logits = lm_head(h_base[:, :-1, :][resp_mask]).detach()
+                        del h_base
+                    else:
+                        base_out = agent.model(input_ids=input_ids, use_cache=False)
+                        base_resp_logits = base_out.logits[:, :-1, :][resp_mask].detach()
+                        del base_out
 
             e_vec = torch.zeros(cfg.manifold.state_dim, device=agent.device, dtype=torch.float32)
             e_vec[:k_interp] = torch.tensor(
@@ -219,22 +271,29 @@ def run_stage2(
 
             agent.lora_controller.apply_state(e_vec)
 
-            need_hidden = state_consistency_weight > 0.0
-            out = agent.model(
-                input_ids=input_ids,
-                labels=labels,
-                output_hidden_states=need_hidden,
-                use_cache=False,
-            )
-            lm_loss = out.loss
+            if use_response_only_lm_head:
+                h_final = backbone(input_ids=input_ids, use_cache=False).last_hidden_state
+                lora_resp_logits = lm_head(h_final[:, :-1, :][resp_mask])
+                lm_loss = F.cross_entropy(lora_resp_logits.float(), target_toks)
+                logits_for_kl = lora_resp_logits
+            else:
+                out = agent.model(
+                    input_ids=input_ids,
+                    labels=labels,
+                    output_hidden_states=state_consistency_weight > 0.0,
+                    use_cache=False,
+                )
+                lm_loss = out.loss
+                h_final = out.hidden_states[-1] if state_consistency_weight > 0.0 else None
+                logits_for_kl = out.logits
+
             orth_loss = agent.lora_controller.orthogonality_loss()
-            cons_loss = (
-                compute_state_consistency_loss(agent, out.hidden_states, prompt_len, e_vec)
-                if need_hidden
-                else lm_loss.new_zeros(())
-            )
-            if base_logits is not None:
-                kl_loss = compute_base_kl_loss(out.logits, base_logits, labels)
+            if state_consistency_weight > 0.0 and h_final is not None:
+                cons_loss = compute_state_consistency_loss(agent, (h_final,), prompt_len, e_vec)
+            else:
+                cons_loss = lm_loss.new_zeros(())
+            if base_resp_logits is not None:
+                kl_loss = compute_base_kl_loss(logits_for_kl, base_resp_logits, labels)
                 eff_kl_w = kl_weight * (neutral_kl_multiplier if ex.state_name in ("neutral", "calm_flow") else 1.0)
             else:
                 kl_loss = lm_loss.new_zeros(())
@@ -247,6 +306,7 @@ def run_stage2(
                 + eff_kl_w * kl_loss
             ) / grad_accum
             loss.backward()
+            del h_final, logits_for_kl, base_resp_logits, loss
 
             running_lm += float(lm_loss.item())
             running_orth += float(orth_loss.item())
@@ -257,7 +317,7 @@ def run_stage2(
                 torch.nn.utils.clip_grad_norm_(trainable, 1.0)
                 optimizer.step()
                 scheduler.step()
-                optimizer.zero_grad()
+                optimizer.zero_grad(set_to_none=True)
 
             if used_steps % 90 == 0 or step == len(examples):
                 denom = max(used_steps, 1)
@@ -270,6 +330,9 @@ def run_stage2(
 
         agent.save_affective_checkpoint(output_dir)
         print(f"[Stage 2 v0.3] Saved epoch {epoch}/{epochs} checkpoint to {output_dir}", flush=True)
+    finally:
+        if grad_boundary_handle is not None:
+            grad_boundary_handle.remove()
 
     print(f"[Stage 2 v0.3] Finished training! Final AffectiveLLM checkpoint in {output_dir}", flush=True)
     return output_dir

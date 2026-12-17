@@ -152,8 +152,12 @@ class AffectiveLLM:
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
 
+        if hw["device"] == "cuda":
+            dev_map = {"": 0} if torch.cuda.device_count() == 1 else "auto"
+        else:
+            dev_map = None
         load_kwargs: Dict[str, Any] = {
-            "device_map": "auto" if hw["device"] == "cuda" else None,
+            "device_map": dev_map,
         }
         if hw["use_4bit"]:
             from transformers import BitsAndBytesConfig

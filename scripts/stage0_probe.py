@@ -101,10 +101,20 @@ def estimate_reasoning_head_masks(
     return masks
 
 
-def run_stage0(model_name: str, output_dir: str) -> str:
+def run_stage0(
+    model_name: str,
+    output_dir: str,
+    rank: int | None = None,
+    start_layer_fraction: float | None = None,
+) -> str:
     os.makedirs(output_dir, exist_ok=True)
     cfg = AffectiveConfig(model_name=model_name)
-    print(f"[Stage 0] Loading {model_name} ...")
+    if rank is not None:
+        cfg.lora.rank = int(rank)
+        cfg.lora.alpha = float(rank * 2)
+    if start_layer_fraction is not None:
+        cfg.lora.start_layer_fraction = float(start_layer_fraction)
+    print(f"[Stage 0] Loading {model_name} (rank={cfg.lora.rank}, start_frac={cfg.lora.start_layer_fraction}) ...")
     agent = AffectiveLLM.from_pretrained(cfg)
     corpus = build_stage0_probing_corpus()
 
@@ -194,8 +204,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage 0: Representation probing & subspace discovery")
     parser.add_argument("--model-name", default="Qwen/Qwen3-4B")
     parser.add_argument("--output-dir", default="checkpoints/stage0")
+    parser.add_argument("--rank", type=int, default=None)
+    parser.add_argument("--start-layer-fraction", type=float, default=None)
     args = parser.parse_args()
-    run_stage0(args.model_name, args.output_dir)
+    run_stage0(
+        args.model_name,
+        args.output_dir,
+        rank=args.rank,
+        start_layer_fraction=args.start_layer_fraction,
+    )
 
 
 if __name__ == "__main__":

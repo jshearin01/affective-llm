@@ -47,10 +47,17 @@ def run_stage1(
     epochs: int = 18,
     lr: float = 1e-3,
     include_hf: bool = True,
+    rank: int | None = None,
+    start_layer_fraction: float | None = None,
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
     cfg = AffectiveConfig(model_name=model_name)
-    print(f"[Stage 1] Loading {model_name} (stage0={stage0_dir}) ...")
+    if rank is not None:
+        cfg.lora.rank = int(rank)
+        cfg.lora.alpha = float(rank * 2)
+    if start_layer_fraction is not None:
+        cfg.lora.start_layer_fraction = float(start_layer_fraction)
+    print(f"[Stage 1] Loading {model_name} (stage0={stage0_dir}, rank={cfg.lora.rank}, start_frac={cfg.lora.start_layer_fraction}) ...")
     agent = AffectiveLLM.from_pretrained(cfg, checkpoint_dir=stage0_dir)
 
     trajectories = build_stage1_trajectories(
@@ -148,6 +155,8 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=18)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--no-hf", action="store_true", help="Skip downloading HF affective datasets")
+    parser.add_argument("--rank", type=int, default=None)
+    parser.add_argument("--start-layer-fraction", type=float, default=None)
     args = parser.parse_args()
 
     s0 = args.stage0_dir if os.path.exists(os.path.join(args.stage0_dir, "affective_weights.pt")) else None
@@ -159,6 +168,8 @@ def main() -> None:
         epochs=args.epochs,
         lr=args.lr,
         include_hf=not args.no_hf,
+        rank=args.rank,
+        start_layer_fraction=args.start_layer_fraction,
     )
 
 

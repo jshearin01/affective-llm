@@ -1259,9 +1259,16 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 if (not skip_affective_modulation and self._ctx.lora_gains is not None)
                 else None
             )
-            self._ctx.active = False
+            grad_ckpt_recompute_pending = (
+                torch.is_grad_enabled()
+                and not skip_affective_modulation
+                and self.base_model.training
+                and bool(getattr(self.base_model, "is_gradient_checkpointing", False))
+            )
+            if not grad_ckpt_recompute_pending:
+                self._ctx.active = False
+                self._ctx.decision_mode = False
             self._ctx.update_limbic = False
-            self._ctx.decision_mode = False
             self._ctx.enable_readout_jump = False
 
         tel_list: List[Dict[str, Any]] = []
@@ -2554,7 +2561,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             "low_cpu_mem_usage": True,
         }
         if target_dev == "cuda":
-            load_kwargs["device_map"] = "auto"
+            load_kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
             if use_4bit:
                 from transformers import BitsAndBytesConfig
 

@@ -453,25 +453,51 @@ def train_system2_distilled_adapter(
         print(f"[AlignTrain] Warm-starting layered adapter from {init_adapter_path}", flush=True)
         model.load_decision_adapter(init_adapter_path)
 
+    from affective_llm.config import build_scaled_optimizer, resolve_hardware_settings
+    from affective_llm.dynamic_lora import get_transformer_layers
+
+    hw = resolve_hardware_settings(model.config)
+    router_param_ids = {id(p) for p in model.decision_router.parameters()} if model.decision_router is not None else set()
     trainable = model.decision_adapter_parameters()
+    total_dec_params = sum(p.numel() for p in trainable)
+    # Keep <=100M decision adapters (e.g. r=2/r=4 on 27B) in fp32 master weights to avoid bf16 small-LR underflow
+    use_bf16_params = hw["dtype"] == torch.bfloat16 and hw["device"] == "cuda" and total_dec_params > 100_000_000
     for p in trainable:
-        if p.dtype == torch.float16:
+        if id(p) in router_param_ids or not use_bf16_params:
+            p.data = p.data.float()
+        elif p.numel() > 4096:
+            p.data = p.data.to(torch.bfloat16)
+        elif p.dtype == torch.float16:
             p.data = p.data.float()
         p.requires_grad_(True)
     for mod_list in model.bilinear_modules.values():
         for mod in mod_list:
             mod.invalidate_cache()
 
-    from affective_llm.config import build_scaled_optimizer, resolve_hardware_settings
-
-    hw = resolve_hardware_settings(model.config)
     grad_ckpt_enabled = False
+    grad_boundary_handle = None
     if hw.get("gradient_checkpointing") and hasattr(model.base_model, "gradient_checkpointing_enable"):
         try:
             model.base_model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         except TypeError:
             model.base_model.gradient_checkpointing_enable()
-        if hasattr(model.base_model, "enable_input_require_grads"):
+        hooked_layers = sorted(model.bilinear_modules.keys())
+        if hooked_layers:
+            first_hooked = hooked_layers[0]
+            layers = get_transformer_layers(model.base_model)
+            print(
+                f"[AlignTrain] Upper-layer grad boundary at layer {first_hooked}/{len(layers)} "
+                f"(skipping backward through frozen layers 0..{first_hooked - 1})",
+                flush=True,
+            )
+
+            def _enable_grad_hook(_mod, args):
+                if args and torch.is_tensor(args[0]) and not args[0].requires_grad:
+                    return (args[0].detach().requires_grad_(True),) + args[1:]
+                return args
+
+            grad_boundary_handle = layers[first_hooked].register_forward_pre_hook(_enable_grad_hook)
+        elif hasattr(model.base_model, "enable_input_require_grads"):
             model.base_model.enable_input_require_grads()
         grad_ckpt_enabled = True
 
@@ -480,7 +506,10 @@ def train_system2_distilled_adapter(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_opt_steps, eta_min=lr * 0.10)
 
     model.train()
-    model.base_model.eval()
+    # Keep base_model in train() when gradient checkpointing is active (transformers skips
+    # checkpointing when training=False!).
+    if not grad_ckpt_enabled:
+        model.base_model.eval()
     for mod_list in model.bilinear_modules.values():
         for mod in mod_list:
             mod.train()
@@ -491,14 +520,15 @@ def train_system2_distilled_adapter(
     print(
         f"[AlignTrain] Distilling {len(teacher_items)} clean System-2 teacher targets x {epochs} epochs "
         f"(use_chat_template={use_chat_tpl}, grad_ckpt={grad_ckpt_enabled}, prefix={ans_prefix!r}) "
-        f"into {n_params:,} fp32 params...",
+        f"into {n_params:,} {'bf16' if use_bf16_params else 'fp32'} params...",
         flush=True,
     )
 
     history: List[Dict[str, Any]] = []
     t_start = time.time()
 
-    for epoch in range(epochs):
+    try:
+      for epoch in range(epochs):
         order = list(teacher_items)
         rng.shuffle(order)
         ep_distill = 0.0
@@ -520,6 +550,25 @@ def train_system2_distilled_adapter(
                 answer_prefix=ans_prefix,
                 use_chat_template=use_chat_tpl,
             )
+
+            # Compute unmodified regular v0.3 reference logits on neutral items BEFORE the
+            # trainable decision_mode=True pass so gradient-checkpoint recomputation during
+            # backward() sees the exact same active decision_mode=True module flags!
+            ref_last_logits = None
+            if kl_anchor_weight > 0 and mood == "neutral":
+                with torch.no_grad():
+                    p_ids, p_mask = model._tokenize_batch([prompt], max_length=max_length, pad_left=True)
+                    p_pos = (p_mask.long().cumsum(dim=-1) - 1).masked_fill(p_mask == 0, 0)
+                    ref_out = model.forward(
+                        input_ids=p_ids,
+                        attention_mask=p_mask,
+                        position_ids=p_pos,
+                        affective_state=st,
+                        use_cache=False,
+                        decision_mode=False,  # Anchor to regular v0.3!
+                    )
+                    ref_last_logits = ref_out.logits[:, -1:, :].detach()
+                    del ref_out
 
             # Match exact inference mechanics (`apply_confidence_scale=True`, `apply_learned_temperature=True`)
             # Use no-cache single-pass scoring during training so gradient checkpointing uses 5x less VRAM!
@@ -568,23 +617,13 @@ def train_system2_distilled_adapter(
 
             # Mild anchor to unmodified regular v0.3 prefill distribution on neutral items
             loss_kl = torch.tensor(0.0, device=cand_lp.device, dtype=torch.float32)
-            if kl_anchor_weight > 0 and mood == "neutral":
-                with torch.no_grad():
-                    p_ids, p_mask = model._tokenize_batch([prompt], max_length=max_length, pad_left=True)
-                    p_pos = (p_mask.long().cumsum(dim=-1) - 1).masked_fill(p_mask == 0, 0)
-                    ref_out = model.forward(
-                        input_ids=p_ids,
-                        attention_mask=p_mask,
-                        position_ids=p_pos,
-                        affective_state=st,
-                        use_cache=False,
-                        decision_mode=False,  # Anchor to regular v0.3!
-                    )
-                loss_kl = _compute_decision_kl_anchor(prefill_logits, ref_out.logits) * kl_anchor_weight
+            if ref_last_logits is not None:
+                loss_kl = _compute_decision_kl_anchor(prefill_logits, ref_last_logits) * kl_anchor_weight
 
             loss_orth = model.orthogonality_loss(decision_only=True) * orth_weight
             total_loss = loss_distill + loss_kl + loss_orth
             (total_loss / float(grad_accum)).backward()
+            del prefill_logits, ref_last_logits, total_loss
 
             ep_distill += float(loss_distill.item())
             ep_kl += float(loss_kl.item())
@@ -619,9 +658,11 @@ def train_system2_distilled_adapter(
         }
         history.append(ep_metrics)
         print(f"[AlignTrain] Epoch {epoch + 1}/{epochs}: {ep_metrics}", flush=True)
-
-    if grad_ckpt_enabled and hasattr(model.base_model, "gradient_checkpointing_disable"):
-        model.base_model.gradient_checkpointing_disable()
+    finally:
+        if grad_boundary_handle is not None:
+            grad_boundary_handle.remove()
+        if grad_ckpt_enabled and hasattr(model.base_model, "gradient_checkpointing_disable"):
+            model.base_model.gradient_checkpointing_disable()
     model.eval()
     os.makedirs(output_dir, exist_ok=True)
     adapter_fp16_path = os.path.join(output_dir, "v03_decision_adapter_aligned_fp16.pt")
@@ -827,7 +868,10 @@ def main() -> None:
     # 3. Train Aligned Layered Decision Adapter (v0.3 100% Frozen)
     if args.stage in ("train", "all"):
         # Reload fresh frozen v0.3 + clean adapter so there is no stale state from baseline eval
-        del model
+        import gc
+
+        del model, mood_cache
+        gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         model = AffectiveQwen3ForCausalLM.from_pretrained_v03(cfg, checkpoint_path_or_dir=ckpt_path)

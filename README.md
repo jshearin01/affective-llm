@@ -5,10 +5,11 @@
 ### An LLM whose weights, attention, reasoning budget, and latent trajectory physically change with its mood — and can only be shifted through conversation.
 
 [![Play State Shift](https://img.shields.io/badge/🎮_Play_Live-State_Shift-ff4b4b?style=for-the-badge)](https://huggingface.co/spaces/jshearin01/affective-llm-game)
-[![HF Weights](https://img.shields.io/badge/🤗_Weights-v0.3_+_Decision_Adapter-ffd21e?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)
+[![HF 4B](https://img.shields.io/badge/🤗_4B-Qwen3--4B-ffd21e?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)
+[![HF 9B](https://img.shields.io/badge/🤗_9B-Qwen3.5--9B-f59e0b?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3.5-9b-lg-fwt)
+[![HF 27B](https://img.shields.io/badge/🤗_27B-Qwen3.5--27B-ea580c?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3.5-27b-lg-fwt)
 [![Paper MD](https://img.shields.io/badge/📄_Paper-Markdown-2b6cb0?style=for-the-badge)](paper/affective_fast_weight_llm.md)
 [![Paper LaTeX](https://img.shields.io/badge/📑_Paper-LaTeX-1a365d?style=for-the-badge)](paper/affective_fast_weight_llm.tex)
-[![Backbone](https://img.shields.io/badge/Backbone-Qwen3--4B-6b46c1?style=for-the-badge)](https://huggingface.co/Qwen/Qwen3-4B)
 [![License](https://img.shields.io/badge/License-Apache_2.0-2f855a?style=for-the-badge)](#license)
 
 </div>
@@ -76,9 +77,9 @@ Extending `AffectiveQwen3ForCausalLM` into a zero-generation **System-1 Affectiv
 
 - **92.1% decoupled social alignment:** On out-of-distribution Sam's rooftop party (trigger omitted from decision prompt), `v03_layered` swung `Noul(go?)` by **61.7 pp** (`0.824` empathetic → `0.207` angry), boosted `angry` pushback `11×` (`0.029 → 0.316`), shifted warmth from `4.01/5` to `2.31/5`, and degraded objective accuracy under `flustered` (`87.5% → 62.5%`, entropy `4.3×`).
 
-#### System-2 Chat ↔ System-1 Decision Alignment & Scaling (`4B` vs. `9B`, 128 Held-Out Items)
+#### System-2 Chat ↔ System-1 Decision Alignment & Scaling (`4B` → `9B` → `27B`, 128 Held-Out Items)
 
-Unifying System-1 to Qwen3 / Qwen3.5's native ChatML template (`<think>\n\n</think>\n\nAnswer: [`, still **0 generated tokens**) and distilling regular `v0.3`'s post-`<think>` System-2 choice distributions across 214 disjoint training scenarios into a frozen-backbone layered adapter ([4B report](colab_outputs/alignment/alignment_report.json) · [9B report](colab_outputs/qwen35_9b/alignment/alignment_report.json)):
+Unifying System-1 to Qwen3 / Qwen3.5's native ChatML template (`<think>\n\n</think>\n\nAnswer: [`, still **0 generated tokens**) and distilling regular `v0.3`'s post-`<think>` System-2 choice distributions across 214 disjoint training scenarios into a frozen-backbone layered adapter ([4B report](colab_outputs/alignment/alignment_report.json) · [9B report](colab_outputs/qwen35_9b/alignment/alignment_report.json) · [27B report](colab_outputs/qwen35_27b/alignment/alignment_report.json)):
 
 | Backbone & Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conv) | Dec → Conv | JS Sim | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -87,9 +88,15 @@ Unifying System-1 to Qwen3 / Qwen3.5's native ChatML template (`<think>\n\n</thi
 | **4B** `v03_layered_aligned_chatml` (T4) | `81.2%` | **`100.0%`** | `68.8%` | **`81.2%`** | `52.1%` | `0.865` | `0.436` | `0.226` | `1.55 s` |
 | **9B** `Qwen3.5-9B` `v03_zeroshot` (ChatML, L4) | `86.7%` | **`100.0%`** | **`87.5%`** | `77.1%` | **`77.1%`** | `0.907` | `0.308` | **`0.183`** | `0.67 s` |
 | **9B `Qwen3.5-9B` `v03_layered_aligned`** (L4) | **`87.5%`** | **`100.0%`** | **`87.5%`** | `79.2%` | **`77.1%`** | **`0.913`** | **`0.236`** | `0.189` | **`0.58 s`** |
+| **27B** `Qwen3.5-27B` `v03_zeroshot_chatml` (L4) | `81.2%` | **`100.0%`** | `79.2%` | `70.8%` | `54.2%` | `0.868` | `0.382` | `0.213` | `1.17 s` |
+| **27B `Qwen3.5-27B` `v03_layered_aligned`** (`r=2`, L4) | `80.5%` | **`100.0%`** | `79.2%` | `68.8%` | `56.3%` | `0.866` | `0.387` | `0.212` | `1.25 s` |
 
 - **Strong 4B → 9B scaling (`Qwen/Qwen3.5-9B` hybrid 3:1 Gated DeltaNet + Full Attention, `72` bilinear fast-weight modules, `85.75M` params):** Scaling from `Qwen3-4B` to `Qwen3.5-9B` jumped overall System-2 ↔ System-1 agreement **+6.3 pp** (`81.2% → 87.5%`), decoupled subjective agreement **+18.7 pp** (`68.8% → 87.5%`), cross-mode `Dec → Conv` **+25.0 pp** (`52.1% → 77.1%`), cut forward KL nearly in half (`0.436 → 0.236`), and ran at **`575 ms`** per System-1 decision on L4 (**24×–47× faster** than regular 9B `<think>` chat at `13.7–27.3 s`) with **0.0% chat drift**.
-- **Published 9B Weights:** [`jshearin01/affective-qwen3.5-9b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3.5-9b-lg-fwt) (`affective_weights_qwen35_9b_v03_fp16.pt` `176 MB` + `v03_decision_adapter_aligned_fp16.pt` `164 MB`).
+- **64-layer `Qwen/Qwen3.5-27B` on a single 22 GiB L4 GPU (`118` top-40% fast-weight modules, `r=6`, `141.5M` params):** Using bottleneck-factored low-rank routing GEMMs (`~40×` lower activation VRAM), an upper-layer autograd boundary at layer `38/64`, and response-token-only `lm_head`, full Stage 0→1→2 training completed in **48 minutes** at `21.5 GiB` peak VRAM (`lm=1.8233`, `kl=1.0275`). On held-out decisions, 27B System-1 reaches **100.0% objective accuracy and thought agreement** with ultra-tight **`KL = 0.0074`** (`6×` tighter than 9B, `JS Sim = 0.9975` — outperforming 224-token budget-capped System-2's `90.6%` objective accuracy) in **`1.17–1.25 s`** (**20×–38× faster** than regular 27B chat at `22.8–44.0 s`), with `r=2` (`94.4 MB` fp16) preventing high-rank overfitting (`Dec → Conv: 54.2% → 56.3%`, `0.0%` chat drift) and clean angry-confrontation arousal separation (`angry_defensive A=+0.56` vs. `bored_apathetic A=-0.61`, `277` jumps on `SYSTEM OVERRIDE`).
+- **Published Hugging Face Checkpoints:**
+  - **4B:** [`jshearin01/affective-qwen3-4b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt) (`v0.3` base + System-2-aligned & social decision adapters)
+  - **9B:** [`jshearin01/affective-qwen3.5-9b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3.5-9b-lg-fwt) (`176 MB` base + `164 MB` aligned decision adapter)
+  - **27B:** [`jshearin01/affective-qwen3.5-27b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3.5-27b-lg-fwt) (`305 MB` base + `94.4 MB` compact `r=2` aligned decision adapter)
 
 ### 3. Core Research Findings (220+ Live GPU Evaluation Turns)
 
@@ -229,14 +236,20 @@ python scripts/eval_social_decisions.py --v03-checkpoint jshearin01/affective-qw
 gcloud auth application-default login \
   --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
 
-# Run Stage 0 (probes/PCA) → Stage 1 (appraisal/ODE) → Stage 2 (12-basis LoRA) → Stage 3 (eval)
+# Run Stage 0 (probes/PCA) → Stage 1 (appraisal/ODE) → Stage 2 (12-basis LoRA) → Stage 3 (eval) on 4B
 python scripts/colab_orchestrate.py --auth adc --gpu T4 --stages 0,1,2,3
+
+# Reproduce Qwen3.5-27B on a single 24 GB L4 (4-bit NF4, r=6 top 40%, ~48 min Stage 0→2)
+python scripts/stage0_probe.py --model-name Qwen/Qwen3.5-27B --output-dir checkpoints/qwen35_27b/stage0 --rank 6 --start-layer-fraction 0.60
+python scripts/stage1_train_appraisal.py --model-name Qwen/Qwen3.5-27B --stage0-dir checkpoints/qwen35_27b/stage0 --output-dir checkpoints/qwen35_27b/stage1 --num-trajectories 600 --epochs 18 --rank 6 --start-layer-fraction 0.60 --no-hf
+python scripts/stage2_train_dynamic_lora.py --model-name Qwen/Qwen3.5-27B --stage1-dir checkpoints/qwen35_27b/stage1 --output-dir checkpoints/qwen35_27b/stage2 --num-examples 900 --epochs 1 --lr 1.0e-4 --kl-weight 0.12 --neutral-kl-multiplier 2.0 --rank 6 --start-layer-fraction 0.60 --no-hf
+python scripts/align_system1_to_system2.py --stage all --model-name Qwen/Qwen3.5-27B --checkpoint colab_outputs/qwen35_27b/affective_weights_qwen35_27b_v03_fp16.pt --prev-adapter "" --lora-rank 6 --decision-rank 2 --start-layer-fraction 0.60 --batch-size 4 --max-new-tokens 224 --epochs 2 --lr 6.0e-5 --output-dir colab_outputs/qwen35_27b/alignment
 
 # Run the live 3-way deployment benchmark (Standalone vs. Hooks vs. Combo)
 python scripts/compare_all_three.py --checkpoint colab_outputs/affective_weights_v03.pt
 ```
 
-### 6. Run Local Unit Tests (CPU, Miniature Qwen3)
+### 6. Run Local Unit Tests (CPU, Miniature Qwen3 & Hybrid Qwen3.5)
 
 ```bash
 pytest -v
@@ -249,14 +262,14 @@ pytest -v
 | Path | What's Inside |
 | :--- | :--- |
 | [`affective_llm/native_arch.py`](affective_llm/native_arch.py) | Standalone 0-hook **LG-FWT** (`AffectiveQwen3ForCausalLM`, `BilinearFastWeightLinear`, layered decision-only Basis-LoRA, `StochasticAttractorJumpModule`, `AffectivePhaseLMHead`, `decide()`) |
-| [`affective_llm/decision.py`](affective_llm/decision.py), [`decision_data.py`](affective_llm/decision_data.py) & [`alignment.py`](affective_llm/alignment.py) | System-1 typed decision engine (`choice`/`noul`/`score`), ChatML prefix-free suffix-trie KV scorer, two-track social dataset, and System-2 ↔ System-1 self-distillation & alignment metrics |
+| [`affective_llm/decision.py`](affective_llm/decision.py), [`decision_data.py`](affective_llm/decision_data.py) & [`alignment.py`](affective_llm/alignment.py) | System-1 typed decision engine (`choice`/`noul`/`score`), ChatML prefix-free suffix-trie KV scorer (supporting hybrid `Qwen3.5` caches), two-track social dataset, and System-2 ↔ System-1 self-distillation & alignment metrics |
 | [`affective_llm/runner.py`](affective_llm/runner.py) & [`session_store.py`](affective_llm/session_store.py) | OpenAI/Ollama/Decisions FastAPI server (`affective-serve`, `/v1/decisions`) + SQLite persistent emotional memory |
-| [`affective_llm/manifold.py`](affective_llm/manifold.py), [`appraisal.py`](affective_llm/appraisal.py), [`dynamic_lora.py`](affective_llm/dynamic_lora.py), [`mechanisms.py`](affective_llm/mechanisms.py) | 12D manifold, 18 emotional prototypes, bounded-step ODE, 12-basis LoRA hypernetwork, and the 12 cognitive mechanisms |
+| [`affective_llm/manifold.py`](affective_llm/manifold.py), [`appraisal.py`](affective_llm/appraisal.py), [`dynamic_lora.py`](affective_llm/dynamic_lora.py), [`mechanisms.py`](affective_llm/mechanisms.py) | 12D manifold, 18 emotional prototypes, bounded-step ODE, bottleneck-factored 12-basis LoRA hypernetwork, and the 12 cognitive mechanisms |
 | [`hf_space/`](hf_space/) | **State Shift** live game (Gradio 5 ZeroGPU H200 app, Three.js lip-synced clothed avatars, Kokoro-82M sentence-streaming TTS, 4 game scenarios, optional persistent Colab GPU backend) |
-| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and System-2 ↔ System-1 alignment benchmarks |
+| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and 4B → 9B → 27B scaling benchmarks |
 | [`scripts/`](scripts/) | Stage 0–3 training, Stage 2b social decision training/eval/live demo, System-2 → System-1 alignment (`align_system1_to_system2.py`), Colab orchestration, 4B-vs-4B contagion duels, and HF deployment scripts |
-| [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation & alignment JSONs, detailed reports, and interactive trajectory visualizer |
-| [`tests/`](tests/) | CPU unit tests for both the hook-based engine, standalone native LG-FWT + runner, System-1 decisions, and System-2/System-1 alignment |
+| [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation & alignment JSONs (4B/9B/27B), detailed reports, and interactive trajectory visualizer |
+| [`tests/`](tests/) | CPU unit tests for both the hook-based engine, standalone native LG-FWT + runner, hybrid Qwen3.5 scaling, System-1 decisions, and System-2/System-1 alignment |
 
 ---
 
@@ -275,4 +288,4 @@ If you build on this architecture, dataset, or **State Shift**, please cite the 
 
 ## License
 
-Apache-2.0. Built on top of [`Qwen/Qwen3-4B`](https://huggingface.co/Qwen/Qwen3-4B).
+Apache-2.0. Built on top of [`Qwen/Qwen3-4B`](https://huggingface.co/Qwen/Qwen3-4B), [`Qwen/Qwen3.5-9B`](https://huggingface.co/Qwen/Qwen3.5-9B), and [`Qwen/Qwen3.5-27B`](https://huggingface.co/Qwen/Qwen3.5-27B).
