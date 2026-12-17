@@ -178,7 +178,7 @@ from fastapi.responses import JSONResponse
 ARENA_SECRET = os.environ.get("ARENA_TUNNEL_SECRET") or _secrets.token_urlsafe(24)
 COOKIE_NAME = "arena_auth"
 
-app = FastAPI(title="Affective LLM — Private Colab GPU 3D Arena", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="State Shift — Private Colab GPU Server", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

@@ -4,7 +4,7 @@
 
 ### An LLM whose weights, attention, reasoning budget, and latent trajectory physically change with its mood — and can only be shifted through conversation.
 
-[![Play Live 3D Arena](https://img.shields.io/badge/🎮_Play_Live-3D_Voice_Arena-ff4b4b?style=for-the-badge)](https://huggingface.co/spaces/jshearin01/affective-llm-game)
+[![Play State Shift](https://img.shields.io/badge/🎮_Play_Live-State_Shift-ff4b4b?style=for-the-badge)](https://huggingface.co/spaces/jshearin01/affective-llm-game)
 [![HF Weights](https://img.shields.io/badge/🤗_Weights-v0.3_+_Decision_Adapter-ffd21e?style=for-the-badge)](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)
 [![Paper MD](https://img.shields.io/badge/📄_Paper-Markdown-2b6cb0?style=for-the-badge)](paper/affective_fast_weight_llm.md)
 [![Paper LaTeX](https://img.shields.io/badge/📑_Paper-LaTeX-1a365d?style=for-the-badge)](paper/affective_fast_weight_llm.tex)
@@ -28,11 +28,11 @@ When you tell a normal LLM *"act nervous"*, its computational graph stays comple
 
 ---
 
-## 🎮 Play the Live 3D Voice Manipulation Arena
+## 🎮 Play State Shift (Live Interactive Demo)
 
 Try talking down a panicking getaway driver, bluffing a suspicious 2 AM traffic cop, or rebuilding trust with a locked-down orbital AI — **using only your words**:
 
-👉 **[Launch the Live 3D Voice Arena on Hugging Face Spaces](https://huggingface.co/spaces/jshearin01/affective-llm-game)**
+👉 **[Play State Shift Live on Hugging Face Spaces](https://huggingface.co/spaces/jshearin01/affective-llm-game)**
 
 - **Real-time streaming** text (`~96 ms` warm TTFT on ZeroGPU H200) + parallel sentence-streamed **Kokoro-82M neural voice** (18 selectable voices)
 - **60 FPS 3D lip-synced human avatars** reacting live inside 4 grounded 3D scenes
@@ -250,7 +250,7 @@ pytest -v
 | [`affective_llm/decision.py`](affective_llm/decision.py), [`decision_data.py`](affective_llm/decision_data.py) & [`alignment.py`](affective_llm/alignment.py) | System-1 typed decision engine (`choice`/`noul`/`score`), ChatML prefix-free suffix-trie KV scorer, two-track social dataset, and System-2 ↔ System-1 self-distillation & alignment metrics |
 | [`affective_llm/runner.py`](affective_llm/runner.py) & [`session_store.py`](affective_llm/session_store.py) | OpenAI/Ollama/Decisions FastAPI server (`affective-serve`, `/v1/decisions`) + SQLite persistent emotional memory |
 | [`affective_llm/manifold.py`](affective_llm/manifold.py), [`appraisal.py`](affective_llm/appraisal.py), [`dynamic_lora.py`](affective_llm/dynamic_lora.py), [`mechanisms.py`](affective_llm/mechanisms.py) | 12D manifold, 18 emotional prototypes, bounded-step ODE, 12-basis LoRA hypernetwork, and the 12 cognitive mechanisms |
-| [`hf_space/`](hf_space/) | Live 3D Voice Manipulation Arena (Gradio 5 ZeroGPU H200 app, Three.js lip-synced clothed avatars, Kokoro-82M sentence-streaming TTS, 4 game scenarios, optional persistent Colab GPU backend) |
+| [`hf_space/`](hf_space/) | **State Shift** live game (Gradio 5 ZeroGPU H200 app, Three.js lip-synced clothed avatars, Kokoro-82M sentence-streaming TTS, 4 game scenarios, optional persistent Colab GPU backend) |
 | [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and System-2 ↔ System-1 alignment benchmarks |
 | [`scripts/`](scripts/) | Stage 0–3 training, Stage 2b social decision training/eval/live demo, System-2 → System-1 alignment (`align_system1_to_system2.py`), Colab orchestration, 4B-vs-4B contagion duels, and HF deployment scripts |
 | [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation & alignment JSONs, detailed reports, and interactive trajectory visualizer |
@@ -260,7 +260,7 @@ pytest -v
 
 ## Citation
 
-If you build on this architecture, dataset, or interactive arena, please cite the accompanying preprint ([`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex)):
+If you build on this architecture, dataset, or **State Shift**, please cite the accompanying preprint ([`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex)):
 
 ```bibtex
 @misc{shearin2026lgfwt,

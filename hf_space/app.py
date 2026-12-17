@@ -1,4 +1,4 @@
-"""Affective Fast-Weight LLM — 3D Manipulation Arena (Low-Latency Streaming ZeroGPU H200).
+"""State Shift — Affective Fast-Weight LLM (Low-Latency Streaming ZeroGPU H200).
 
 Key Performance & UX Architecture:
   1. Instant Space Boot + Staged Loading Phase (`BOOT_STATE`): Gradio serves the UI immediately
@@ -599,7 +599,7 @@ footer, .built-with, .show-api { display: none !important; }
 #arena-frame-wrap { width: 100vw !important; height: 100vh !important; border: none !important; padding: 0 !important; margin: 0 !important; }
 """
 
-with gr.Blocks(title="Affective LLM — 3D Manipulation Arena", css=FULLSCREEN_CSS) as demo:
+with gr.Blocks(title="State Shift — Affective LLM", css=FULLSCREEN_CSS) as demo:
     gr.HTML(
         '<iframe src="/gradio_api/file=static/index.html" '
         'style="position:fixed;inset:0;width:100vw;height:100vh;border:0;display:block;z-index:99999;" '
