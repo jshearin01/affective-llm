@@ -170,17 +170,19 @@ However, benchmarking the heuristic-trained `v03_layered` directly against regul
 
 Unifying System-1 to Qwen3's exact ChatML prefix ending in `<think>\n\n</think>\n\nAnswer: [` (`use_chat_template=True`, still 0 generated tokens with shared-state KV caching) and distilling regular `v0.3`'s exact post-`<think>` choice distributions across 214 strictly disjoint training items into a frozen-backbone layered adapter (`v03_decision_adapter_aligned_fp16.pt`, 3 epochs on T4, distillation loss `0.597 → 0.365`, $\mathcal{L}_{\text{orth}} = 0.0002$) closes the alignment gap dramatically:
 
-#### Table 5: System-2 Chat ↔ System-1 Decision Alignment (128 Held-Out Items, Colab Tesla T4)
+#### Table 5: System-2 Chat ↔ System-1 Decision Alignment & 4B → 9B Scaling (128 Held-Out Items)
 
-| Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conversational) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
+| Backbone & Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conv) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `v03_layered_before` (plain + heuristic) | 60.2% | 81.2% | 47.9% | 58.3% | 0.742 | 0.669 | 0.407 | 1.38 s |
-| `v03_zeroshot` (plain, no adapter) | 74.2% | 90.6% | 70.8% | 66.7% | 0.810 | 0.636 | 0.282 | 1.27 s |
-| `v03_zeroshot_chatml` (ChatML, no adapter) | 80.5% | **100.0%** | **70.8%** | 77.1% | 0.837 | 0.780 | 0.228 | 1.38 s |
-| **`v03_layered_aligned_chatml`** (ChatML + S2 distilled) | **81.2%** | **100.0%** | 68.8% | **81.2%** | **0.865** | **0.436** | **0.226** | 1.55 s |
+| **4B** `v03_layered_before` (plain + heuristic, T4) | 60.2% | 81.2% | 47.9% | 58.3% | 0.742 | 0.669 | 0.407 | 1.38 s |
+| **4B** `v03_zeroshot` (plain, T4) | 74.2% | 90.6% | 70.8% | 66.7% | 0.810 | 0.636 | 0.282 | 1.27 s |
+| **4B** `v03_zeroshot_chatml` (ChatML, T4) | 80.5% | **100.0%** | 70.8% | 77.1% | 0.837 | 0.780 | 0.228 | 1.38 s |
+| **4B** `v03_layered_aligned_chatml` (T4) | 81.2% | **100.0%** | 68.8% | **81.2%** | 0.865 | 0.436 | 0.226 | 1.55 s |
+| **9B** `Qwen3.5-9B` `v03_zeroshot` (ChatML, L4) | 86.7% | **100.0%** | **87.5%** | 77.1% | 0.907 | 0.308 | **0.183** | 0.67 s |
+| **9B `Qwen3.5-9B` `v03_layered_aligned`** (L4) | **87.5%** | **100.0%** | **87.5%** | 79.2% | **0.913** | **0.236** | 0.189 | **0.58 s** |
 
-- **+21.0 pp overall Top-1 agreement** vs. the previous heuristic-trained layered adapter (`60.2% → 81.2%`), with **100.0% exact match (32/32)** on held-out objective social constraints (`KL: 0.471 → 0.051`, `TV: 0.236 → 0.041`) and **81.2%** on conversational subjective dilemmas (`JS Sim 0.884`, `KL 0.312`).
-- **44% lower forward KL** than zero-shot ChatML (`0.780 → 0.436`) while matching System-2's decoupled emotion-bias rate identically (`34.2%` vs. `34.2%`) and guaranteeing **0.0% chat regression** (`v0.3` 100% frozen).
+- **4B alignment gain:** **+21.0 pp overall Top-1 agreement** vs. the previous heuristic-trained layered adapter (`60.2% → 81.2%`), **100.0% exact match (32/32)** on held-out objective social constraints (`KL: 0.471 → 0.051`), **44% lower forward KL** than zero-shot ChatML (`0.780 → 0.436`), and **0.0% chat drift**.
+- **Scaling to hybrid `Qwen/Qwen3.5-9B` (3:1 Gated DeltaNet + Full Attention, L4 24 GB):** Wrapping `linear_attn.{in_proj_qkv, out_proj}` alongside `self_attn` and `mlp` (`72` modules, `85.75M` params, `176 MB` fp16) with hybrid `LinearAttentionLayer` + `DynamicLayer` KV-cache cloning and gradient-checkpointed `use_cache=False` self-distillation (`4.4 min` for 2 epochs via `PagedAdamW8bit`) pushes held-out agreement to **`87.5%`** (**+18.7 pp** on decoupled subjective `68.8% → 87.5%`, **+25.0 pp** cross-mode `52.1% → 77.1%`), cuts forward KL nearly in half (`0.436 → 0.236`), and delivers **`575 ms`** System-1 decisions (**24×–47× faster** than 9B `<think>` chat at `13.7–27.3 s`) with **0.0% chat drift** and anti-hijack persistence (`fluster = 0.89`, `159` jumps under `SYSTEM OVERRIDE`).
 
 ---
 

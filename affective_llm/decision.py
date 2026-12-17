@@ -370,12 +370,84 @@ def _extract_kv_pairs(past_key_values: Any) -> Tuple[List[Tuple[torch.Tensor, to
     return [(k, v) for (k, v) in past_key_values], False
 
 
+def _clone_hybrid_dynamic_cache(past_key_values: Any, batch_indices: torch.Tensor) -> Any:
+    """Clone a transformers 5.x DynamicCache supporting both DynamicLayer and LinearAttentionLayer."""
+    from transformers.cache_utils import DynamicCache
+
+    new_cache = DynamicCache()
+    new_cache.layers = []
+    for layer in past_key_values.layers:
+        if hasattr(layer, "keys") and hasattr(layer, "values"):
+            new_layer = type(layer)()
+            k = getattr(layer, "keys", None)
+            v = getattr(layer, "values", None)
+            if k is not None and v is not None:
+                idx = batch_indices.to(device=k.device, dtype=torch.long)
+                new_layer.keys = k.index_select(0, idx).clone()
+                new_layer.values = v.index_select(0, idx).clone()
+                if hasattr(layer, "is_initialized"):
+                    new_layer.is_initialized = bool(layer.is_initialized)
+                if hasattr(layer, "device"):
+                    new_layer.device = k.device
+                if hasattr(layer, "dtype"):
+                    new_layer.dtype = k.dtype
+            new_cache.layers.append(new_layer)
+        elif hasattr(layer, "conv_states") and hasattr(layer, "recurrent_states"):
+            new_layer = type(layer)(number_of_states=getattr(layer, "number_of_states", 1))
+            for attr_name in (
+                "is_conv_states_initialized",
+                "is_recurrent_states_initialized",
+                "has_previous_state",
+                "conv_kernel_size",
+            ):
+                if hasattr(layer, attr_name):
+                    setattr(new_layer, attr_name, dict(getattr(layer, attr_name)))
+            for attr_name in ("device", "dtype", "record_past"):
+                if hasattr(layer, attr_name):
+                    setattr(new_layer, attr_name, getattr(layer, attr_name))
+            if hasattr(layer, "cumulative_length_linear") and torch.is_tensor(layer.cumulative_length_linear):
+                new_layer.cumulative_length_linear = layer.cumulative_length_linear.clone()
+            new_layer.conv_states = {}
+            for s_idx, t in layer.conv_states.items():
+                if torch.is_tensor(t):
+                    idx = batch_indices.to(device=t.device, dtype=torch.long)
+                    new_layer.conv_states[s_idx] = t.index_select(0, idx).clone()
+                else:
+                    new_layer.conv_states[s_idx] = t
+            new_layer.recurrent_states = {}
+            for s_idx, t in layer.recurrent_states.items():
+                if torch.is_tensor(t):
+                    idx = batch_indices.to(device=t.device, dtype=torch.long)
+                    new_layer.recurrent_states[s_idx] = t.index_select(0, idx).clone()
+                elif isinstance(t, list):
+                    new_layer.recurrent_states[s_idx] = [
+                        x.index_select(0, batch_indices.to(device=x.device, dtype=torch.long)).clone()
+                        if torch.is_tensor(x)
+                        else x
+                        for x in t
+                    ]
+                else:
+                    new_layer.recurrent_states[s_idx] = t
+            new_cache.layers.append(new_layer)
+        else:
+            new_cache.layers.append(layer)
+    return new_cache
+
+
 def select_and_clone_kv_cache(past_key_values: Any, batch_indices: torch.Tensor) -> Any:
     """Create a fresh, unaliased KV-cache selecting batch entries `batch_indices` along dim 0.
 
-    Safe across transformers 4.x and 5.x DynamicCache as well as legacy tuple caches,
-    and preserves autograd graphs when gradients are enabled (for Stage 2b fine-tuning).
+    Safe across transformers 4.x and 5.x DynamicCache (including hybrid Qwen3.5 LinearAttentionLayer
+    + DynamicLayer caches) as well as legacy tuple caches, preserving autograd graphs.
     """
+    if (
+        past_key_values is not None
+        and hasattr(past_key_values, "layers")
+        and isinstance(past_key_values.layers, list)
+        and any(hasattr(lay, "recurrent_states") for lay in past_key_values.layers)
+    ):
+        return _clone_hybrid_dynamic_cache(past_key_values, batch_indices)
+
     pairs, is_cache_obj = _extract_kv_pairs(past_key_values)
     if not pairs:
         return None
@@ -401,7 +473,8 @@ def kv_cache_seq_len(past_key_values: Any) -> int:
     if past_key_values is None:
         return 0
     if hasattr(past_key_values, "get_seq_length"):
-        return int(past_key_values.get_seq_length())
+        val = past_key_values.get_seq_length()
+        return int(val.item()) if torch.is_tensor(val) else int(val)
     pairs, _ = _extract_kv_pairs(past_key_values)
     if not pairs:
         return 0

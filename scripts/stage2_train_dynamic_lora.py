@@ -112,9 +112,16 @@ def run_stage2(
     neutral_kl_multiplier: float = 2.0,
     reinit_lora: bool = False,
     include_hf_gsm8k: bool = True,
+    rank: int | None = None,
+    start_layer_fraction: float | None = None,
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
     cfg = AffectiveConfig(model_name=model_name)
+    if rank is not None:
+        cfg.lora.rank = int(rank)
+        cfg.lora.alpha = float(rank * 2)
+    if start_layer_fraction is not None:
+        cfg.lora.start_layer_fraction = float(start_layer_fraction)
     hw = resolve_hardware_settings(cfg)
     print(f"[Stage 2 v0.3] Hardware tier: {hw}", flush=True)
 
@@ -131,7 +138,10 @@ def run_stage2(
                 torch.nn.init.zeros_(p)
 
     if hw["gradient_checkpointing"] and hasattr(agent.model, "gradient_checkpointing_enable"):
-        agent.model.gradient_checkpointing_enable()
+        try:
+            agent.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        except TypeError:
+            agent.model.gradient_checkpointing_enable()
         if hasattr(agent.model, "enable_input_require_grads"):
             agent.model.enable_input_require_grads()
 
@@ -153,8 +163,12 @@ def run_stage2(
         domain_counts[ex.category] = domain_counts.get(ex.category, 0) + 1
     print(f"[Stage 2 v0.3] 6-domain distribution ({len(examples)} examples): {domain_counts}", flush=True)
 
+    from affective_llm.config import build_scaled_optimizer
+
     trainable = agent.lora_controller.trainable_parameters()
     for p in trainable:
+        if p.dtype == torch.float16:
+            p.data = p.data.float()
         p.requires_grad_(True)
     n_trainable = sum(p.numel() for p in trainable)
     print(
@@ -163,7 +177,7 @@ def run_stage2(
         flush=True,
     )
 
-    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=1e-2)
+    optimizer = build_scaled_optimizer(trainable, lr=lr, weight_decay=1e-2)
     grad_accum = hw["grad_accum"]
     total_opt_steps = max(1, (len(examples) * epochs) // grad_accum)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_opt_steps, eta_min=lr * 0.1)
@@ -275,6 +289,8 @@ def main() -> None:
     parser.add_argument("--neutral-kl-multiplier", type=float, default=2.0)
     parser.add_argument("--reinit-lora", action="store_true", help="Reset LoRA weights while preserving Stage 0/1 Appraisal & Dynamics")
     parser.add_argument("--no-hf", action="store_true", help="Skip downloading GSM8K from HF")
+    parser.add_argument("--rank", type=int, default=None, help="Override Dynamic LoRA rank (e.g. 6 for 27B)")
+    parser.add_argument("--start-layer-fraction", type=float, default=None, help="Override start layer fraction (e.g. 0.60 for 27B)")
     args = parser.parse_args()
 
     s1 = args.stage1_dir if os.path.exists(os.path.join(args.stage1_dir, "affective_weights.pt")) else None
@@ -291,6 +307,8 @@ def main() -> None:
         neutral_kl_multiplier=args.neutral_kl_multiplier,
         reinit_lora=args.reinit_lora,
         include_hf_gsm8k=not args.no_hf,
+        rank=args.rank,
+        start_layer_fraction=args.start_layer_fraction,
     )
 
 

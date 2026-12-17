@@ -24,7 +24,7 @@ import torch.nn as nn
 from transformers import LogitsProcessor
 
 from affective_llm.config import MechanismsConfig
-from affective_llm.dynamic_lora import get_transformer_layers
+from affective_llm.dynamic_lora import get_text_config, get_transformer_layers
 from affective_llm.manifold import AffectiveState
 
 
@@ -578,8 +578,9 @@ class MechanismsController:
         self.config = config
         self.layers = get_transformer_layers(model)
         self.num_layers = len(self.layers)
-        self.hidden_size = int(getattr(model.config, "hidden_size"))
-        self.num_heads = int(getattr(model.config, "num_attention_heads"))
+        text_cfg = get_text_config(model)
+        self.hidden_size = int(getattr(text_cfg, "hidden_size"))
+        self.num_heads = int(getattr(text_cfg, "num_attention_heads"))
 
         self.active = False
         self.plan: Optional[PacingPlan] = None

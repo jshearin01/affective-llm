@@ -317,14 +317,25 @@ class DynamicLoRAController(nn.Module):
         }
 
 
+def get_text_config(model: nn.Module) -> Any:
+    """Return the text decoder config across CausalLM and multimodal ConditionalGeneration models."""
+    cfg = getattr(model, "config", None)
+    if cfg is not None and hasattr(cfg, "text_config") and getattr(cfg, "text_config") is not None:
+        return cfg.text_config
+    return cfg
+
+
 def get_transformer_layers(model: nn.Module) -> nn.ModuleList:
-    """Locate the decoder layer list for Qwen3 / Qwen2 / Llama style models."""
-    if hasattr(model, "model") and hasattr(model.model, "layers"):
-        return model.model.layers
+    """Locate the decoder layer list for Qwen3 / Qwen3.5 / Qwen2 / Llama style models."""
+    if hasattr(model, "model"):
+        if hasattr(model.model, "layers"):
+            return model.model.layers
+        if hasattr(model.model, "language_model") and hasattr(model.model.language_model, "layers"):
+            return model.model.language_model.layers
     if hasattr(model, "transformer") and hasattr(model.transformer, "h"):
         return model.transformer.h
     raise AttributeError(
-        "Could not find transformer layers on model (expected model.model.layers)."
+        "Could not find transformer layers on model (expected model.model.layers or model.model.language_model.layers)."
     )
 
 

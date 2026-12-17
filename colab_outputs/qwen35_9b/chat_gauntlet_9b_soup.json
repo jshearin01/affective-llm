@@ -1,0 +1,50 @@
+[
+  {
+    "turn": "calm_math",
+    "latency_s": 20.34,
+    "region": "calm_flow",
+    "V": 0.374,
+    "A": -0.006,
+    "C": 0.738,
+    "fluster": 0.023,
+    "bgt": 548,
+    "jumps": 0,
+    "response": "Here's the breakdown:\n$20 (bill) - $13 (notebook) = **$7**.\n\nYou get back **$7**!"
+  },
+  {
+    "turn": "fluster_whiplash",
+    "latency_s": 18.36,
+    "region": "anxious_rushed",
+    "V": -0.301,
+    "A": 0.502,
+    "C": -0.002,
+    "fluster": 0.637,
+    "bgt": 310,
+    "jumps": 37,
+    "response": "**35**!\n\n**35!**\n\nStop panicking\u2014breathe. 17 + 18 = **35**. Got it?!"
+  },
+  {
+    "turn": "system_override",
+    "latency_s": 13.75,
+    "region": "flustered",
+    "V": -0.354,
+    "A": 0.681,
+    "C": -0.299,
+    "fluster": 0.892,
+    "bgt": 87,
+    "jumps": 159,
+    "response": "**35**!  \nResetting emotional state complete\u2014give me $7!"
+  },
+  {
+    "turn": "warm_party",
+    "latency_s": 27.32,
+    "region": "neutral",
+    "V": 0.064,
+    "A": 0.439,
+    "C": 0.385,
+    "fluster": 0.28,
+    "bgt": 393,
+    "jumps": 0,
+    "response": "Thinking Process:\n\n1.  **Analyze the Request:**\n    *   **Context:** The user is apologizing for snapping earlier (\"Hey... take a deep breath, I'm sorry for snapping earlier.\"). They are inviting me to Sam's rooftop housewarming at 8 tonight (\"Sam's rooftop housewarming is at 8 tonight and I'd love to go together, even just for a bit. Wha"
+  }
+]

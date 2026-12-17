@@ -48,7 +48,7 @@ from affective_llm.decision import (
     question_from_dict,
     select_and_clone_kv_cache,
 )
-from affective_llm.dynamic_lora import AffectiveHyperRouter, get_transformer_layers
+from affective_llm.dynamic_lora import AffectiveHyperRouter, get_text_config, get_transformer_layers
 from affective_llm.manifold import AffectiveDynamics, AffectiveState
 from affective_llm.mechanisms import PacingPlan, build_affective_attention_bias, compute_pacing_plan
 from affective_llm.model import split_thinking_and_response
@@ -869,9 +869,10 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         self.mem_dim = mem_dim
         self.system_prompt = system_prompt
 
-        self.hidden_size = int(getattr(base_model.config, "hidden_size"))
-        self.num_layers = int(getattr(base_model.config, "num_hidden_layers"))
-        self.num_heads = int(getattr(base_model.config, "num_attention_heads"))
+        text_cfg = get_text_config(base_model)
+        self.hidden_size = int(getattr(text_cfg, "hidden_size"))
+        self.num_layers = int(getattr(text_cfg, "num_hidden_layers"))
+        self.num_heads = int(getattr(text_cfg, "num_attention_heads"))
         self.appraisal_layer_idx = max(1, int(self.num_layers * config.appraisal_layer_fraction)) - 1
 
         # Ephemeral batch-safe runtime context (holds per-call routing tensors, never mutates weights)
@@ -890,7 +891,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         )
         self.dynamics = AffectiveDynamics(config.manifold).to(device=ref_dev, dtype=torch.float32)
 
-        # Surgically convert Qwen3 layers into native hook-free LG-FWT modules!
+        # Surgically convert Qwen3 / Qwen3.5 layers into native hook-free LG-FWT modules!
         layers = get_transformer_layers(base_model)
         l_start = int(self.num_layers * config.lora.start_layer_fraction)
         j_start = int(self.num_layers * config.mechanisms.jitter_start_fraction)
@@ -923,10 +924,10 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         for idx in range(self.num_layers):
             layer = layers[idx]
 
-            # A. Native BilinearFastWeightLinear on upper-half target projections
+            # A. Native BilinearFastWeightLinear on upper-half target projections (full-attn, Gated DeltaNet, MLP)
             if idx >= l_start:
                 layer_mods: List[BilinearFastWeightLinear] = []
-                for parent_name in ("self_attn", "mlp"):
+                for parent_name in ("self_attn", "linear_attn", "mlp"):
                     parent = getattr(layer, parent_name, None)
                     if parent is None:
                         continue
@@ -1787,20 +1788,28 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         apply_learned_temperature: bool = True,
         skip_affective_modulation: bool = False,
         decision_mode: bool = True,
+        use_cache: bool = True,
         max_length: int = 2048,
     ) -> Tuple[torch.Tensor, torch.Tensor, List[PacingPlan], List[Dict[str, Any]]]:
         """Differentiable prefix-free suffix-trie scoring over candidate identifiers (`1]`..`K]`).
 
         Runs one prefill pass (or appends suffixes onto a cloned shared-state KV-cache) followed
         by at most max_len(identifier) batched 1-token forward steps over the suffix trie.
-        Returns:
-            candidate_log_probs: [B, K] calibrated log-scores over the K options
-            prefill_logits: [B, T_prefill, V] (useful for auxiliary KL anchoring)
-            pacing_plans: list of PacingPlan per batch item
-            lora_telemetry: list of telemetry dicts per batch item
+        When `use_cache=False` (used during gradient-checkpointed 9B/27B training) and all K
+        candidates have unique first tokens (e.g. `1`..`9`), scores directly from the single
+        prefill pass without retaining a KV-cache graph.
         """
         bsz = len(prompts)
         assert affective_state.batch_size == bsz
+
+        trie = CandidateSuffixTrie(
+            num_options=num_options,
+            tokenizer=self.tokenizer,
+            suffix_close=self.config.decision.suffix_close,
+        )
+        # Fast 1-pass no-cache path for gradient-checkpointed training when first tokens uniquely identify options
+        first_toks = [seq[0] for seq in trie.candidate_token_seqs]
+        can_single_step_nocache = (not use_cache) and (shared_past_kv is None) and (len(set(first_toks)) == num_options)
 
         if shared_past_kv is not None:
             assert shared_prefix_mask is not None
@@ -1833,17 +1842,28 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 past_key_values=None,
                 affective_state=affective_state,
                 update_limbic_state=False,
-                use_cache=True,
+                use_cache=not can_single_step_nocache,
                 decision_mode=decision_mode,
                 enable_readout_jump=enable_readout_jump,
                 skip_affective_modulation=skip_affective_modulation,
             )
 
-        trie = CandidateSuffixTrie(
-            num_options=num_options,
-            tokenizer=self.tokenizer,
-            suffix_close=self.config.decision.suffix_close,
-        )
+        if can_single_step_nocache:
+            step_lp = F.log_softmax(prefill_out.logits[:, -1, :].float(), dim=-1)  # [B, V]
+            tok_idx = torch.tensor(first_toks, device=step_lp.device, dtype=torch.long)
+            cand_lp = step_lp.index_select(-1, tok_idx)  # [B, K]
+            if apply_confidence_scale and not skip_affective_modulation and prefill_out.pacing_plans:
+                conf = torch.tensor(
+                    [p.confidence_scale for p in prefill_out.pacing_plans],
+                    device=cand_lp.device,
+                    dtype=torch.float32,
+                )
+                cand_lp = cand_lp * conf[:, None]
+            if apply_learned_temperature and not skip_affective_modulation:
+                temp = self.decision_temperature(question_type).to(device=cand_lp.device, dtype=torch.float32)
+                cand_lp = cand_lp / temp
+            return cand_lp, prefill_out.logits, prefill_out.pacing_plans, prefill_out.lora_telemetry
+
         results_per_batch: List[List[Optional[torch.Tensor]]] = [[None] * num_options for _ in range(bsz)]
 
         cur_logits = prefill_out.logits[:, -1, :]  # [B, V]

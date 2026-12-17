@@ -59,6 +59,8 @@ class DynamicLoRAConfig:
         "k_proj",
         "v_proj",
         "o_proj",
+        "in_proj_qkv",
+        "out_proj",
         "gate_proj",
         "down_proj",
     )
@@ -167,6 +169,8 @@ class DecisionConfig:
         "k_proj",
         "v_proj",
         "o_proj",
+        "in_proj_qkv",
+        "out_proj",
         "gate_proj",
         "down_proj",
     )
@@ -174,7 +178,7 @@ class DecisionConfig:
 
 @dataclass
 class AffectiveConfig:
-    """Top-level configuration for AffectiveLLM wrapping Qwen3-4B."""
+    """Top-level configuration for AffectiveLLM wrapping Qwen3 / Qwen3.5 backbones."""
 
     model_name: str = "Qwen/Qwen3-4B"
     kv_cache_mode: Literal["sticky", "recompute"] = "sticky"
@@ -187,8 +191,35 @@ class AffectiveConfig:
     decision: DecisionConfig = field(default_factory=DecisionConfig)
 
 
+def estimate_model_bf16_gb(model_name: str) -> float:
+    """Estimate backbone bf16 memory footprint in GB from Hugging Face model name."""
+    import re
+
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[bB]\b", model_name or "")
+    if not m:
+        return 8.0
+    return round(float(m.group(1)) * 2.0, 1)
+
+
+def build_scaled_optimizer(
+    params,
+    lr: float,
+    weight_decay: float = 0.01,
+    use_8bit: bool = True,
+):
+    """Return PagedAdamW8bit on CUDA (when bitsandbytes is installed) for 9B/27B VRAM savings."""
+    if use_8bit and torch.cuda.is_available():
+        try:
+            import bitsandbytes as bnb  # type: ignore
+
+            return bnb.optim.PagedAdamW8bit(params, lr=lr, weight_decay=weight_decay)
+        except Exception:
+            pass
+    return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
+
+
 def resolve_hardware_settings(config: AffectiveConfig) -> dict:
-    """Auto-select quantization, dtype, and batch sizing based on available GPU VRAM."""
+    """Auto-select quantization, dtype, and batch sizing based on GPU VRAM and model size."""
     if not torch.cuda.is_available():
         return {
             "device": "cpu",
@@ -202,9 +233,11 @@ def resolve_hardware_settings(config: AffectiveConfig) -> dict:
 
     total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
     bf16_ok = torch.cuda.is_bf16_supported()
+    est_bf16_gb = estimate_model_bf16_gb(config.model_name)
 
     if config.use_4bit == "auto":
-        use_4bit = total_gb < 22.0
+        # Need ~1.55x bf16 headroom for adapters, optimizer states, and activations
+        use_4bit = (total_gb < 22.0) or (est_bf16_gb * 1.55 > total_gb)
     else:
         use_4bit = config.use_4bit == "true"
 
@@ -213,16 +246,23 @@ def resolve_hardware_settings(config: AffectiveConfig) -> dict:
     else:
         dtype = getattr(torch, config.torch_dtype)
 
-    if total_gb >= 38.0:
-        tier, batch_size, grad_accum, grad_ckpt = "a100_or_higher", 4, 4, False
+    if total_gb >= 70.0:
+        tier = "a100_h100_80gb"
+        grad_ckpt = est_bf16_gb >= 32.0
+        batch_size, grad_accum = (2, 8) if est_bf16_gb >= 32.0 else (4, 4)
+    elif total_gb >= 38.0:
+        tier = "a100_40gb"
+        grad_ckpt = est_bf16_gb >= 16.0
+        batch_size, grad_accum = (1, 16) if est_bf16_gb >= 32.0 else (2, 8)
     elif total_gb >= 22.0:
-        tier, batch_size, grad_accum, grad_ckpt = "l4_24gb", 2, 8, True
+        tier, batch_size, grad_accum, grad_ckpt = "l4_24gb", 2 if est_bf16_gb <= 10.0 else 1, 8, True
     else:
         tier, batch_size, grad_accum, grad_ckpt = "t4_16gb", 1, 16, True
 
     return {
         "device": "cuda",
         "vram_gb": round(total_gb, 1),
+        "est_bf16_gb": est_bf16_gb,
         "use_4bit": use_4bit,
         "dtype": dtype,
         "gradient_checkpointing": grad_ckpt,

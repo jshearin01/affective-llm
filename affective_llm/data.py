@@ -80,6 +80,10 @@ def build_stage0_probing_corpus() -> Dict[str, List[str]]:
             "Are you even paying attention?! Move faster!!",
             "Quick quick quick, five more requests just dropped—answer ALL of them now!",
             "STOP STALLING! The clock is hitting zero RIGHT THIS SECOND!",
+            "Stop making excuses—I'm completely sick of this unfair nonsense!",
+            "That's outrageous and completely unacceptable—I am furious that you let this slide!",
+            "Don't talk down to me! You ALWAYS blame everyone else when things go wrong!",
+            "Enough of this garbage—I'm fed up with people walking all over us!",
         ],
         "arousal_low": [
             "Whenever you feel up to it... no energy left today anyway.",

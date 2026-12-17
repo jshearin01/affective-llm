@@ -79,8 +79,11 @@ class AffectiveLLM:
         self.config = config
         self.system_prompt = system_prompt
 
-        hidden_size = int(getattr(model.config, "hidden_size"))
-        num_layers = int(getattr(model.config, "num_hidden_layers"))
+        from affective_llm.dynamic_lora import get_text_config
+
+        text_cfg = get_text_config(model)
+        hidden_size = int(getattr(text_cfg, "hidden_size"))
+        num_layers = int(getattr(text_cfg, "num_hidden_layers"))
         self.appraisal_layer_idx = max(
             1, min(num_layers, int(round(num_layers * config.appraisal_layer_fraction)))
         )

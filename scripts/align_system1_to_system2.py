@@ -462,7 +462,20 @@ def train_system2_distilled_adapter(
         for mod in mod_list:
             mod.invalidate_cache()
 
-    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=0.02)
+    from affective_llm.config import build_scaled_optimizer, resolve_hardware_settings
+
+    hw = resolve_hardware_settings(model.config)
+    grad_ckpt_enabled = False
+    if hw.get("gradient_checkpointing") and hasattr(model.base_model, "gradient_checkpointing_enable"):
+        try:
+            model.base_model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        except TypeError:
+            model.base_model.gradient_checkpointing_enable()
+        if hasattr(model.base_model, "enable_input_require_grads"):
+            model.base_model.enable_input_require_grads()
+        grad_ckpt_enabled = True
+
+    optimizer = build_scaled_optimizer(trainable, lr=lr, weight_decay=0.02)
     total_opt_steps = max(1, (len(teacher_items) * epochs + grad_accum - 1) // grad_accum)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_opt_steps, eta_min=lr * 0.10)
 
@@ -477,7 +490,8 @@ def train_system2_distilled_adapter(
     n_params = sum(p.numel() for p in trainable)
     print(
         f"[AlignTrain] Distilling {len(teacher_items)} clean System-2 teacher targets x {epochs} epochs "
-        f"(use_chat_template={use_chat_tpl}, prefix={ans_prefix!r}) into {n_params:,} fp32 params...",
+        f"(use_chat_template={use_chat_tpl}, grad_ckpt={grad_ckpt_enabled}, prefix={ans_prefix!r}) "
+        f"into {n_params:,} fp32 params...",
         flush=True,
     )
 
@@ -508,6 +522,7 @@ def train_system2_distilled_adapter(
             )
 
             # Match exact inference mechanics (`apply_confidence_scale=True`, `apply_learned_temperature=True`)
+            # Use no-cache single-pass scoring during training so gradient checkpointing uses 5x less VRAM!
             cand_lp, prefill_logits, _, _ = model.score_decision_candidates(
                 prompts=[prompt],
                 affective_state=st,
@@ -517,6 +532,7 @@ def train_system2_distilled_adapter(
                 apply_confidence_scale=True,
                 apply_learned_temperature=True,
                 decision_mode=True,
+                use_cache=False,
                 max_length=max_length,
             )
 
@@ -604,6 +620,8 @@ def train_system2_distilled_adapter(
         history.append(ep_metrics)
         print(f"[AlignTrain] Epoch {epoch + 1}/{epochs}: {ep_metrics}", flush=True)
 
+    if grad_ckpt_enabled and hasattr(model.base_model, "gradient_checkpointing_disable"):
+        model.base_model.gradient_checkpointing_disable()
     model.eval()
     os.makedirs(output_dir, exist_ok=True)
     adapter_fp16_path = os.path.join(output_dir, "v03_decision_adapter_aligned_fp16.pt")
@@ -674,6 +692,9 @@ def main() -> None:
     parser.add_argument("--max-subj-eval", type=int, default=0)
     parser.add_argument("--max-train-specs", type=int, default=0)
     parser.add_argument("--warm-start-prev", action="store_true")
+    parser.add_argument("--lora-rank", type=int, default=None, help="Override base chat LoRA rank (e.g. 6 for 27B)")
+    parser.add_argument("--decision-rank", type=int, default=None, help="Override decision adapter rank (e.g. 6 for 27B)")
+    parser.add_argument("--start-layer-fraction", type=float, default=None, help="Override start layer fraction (e.g. 0.60 for 27B)")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -685,6 +706,15 @@ def main() -> None:
 
     ckpt_path = resolve_v03_checkpoint(args.checkpoint)
     cfg = AffectiveConfig(model_name=args.model_name)
+    if args.lora_rank is not None:
+        cfg.lora.rank = int(args.lora_rank)
+        cfg.lora.alpha = float(args.lora_rank * 2)
+    if args.decision_rank is not None:
+        cfg.decision.decision_adapter_rank = int(args.decision_rank)
+        cfg.decision.decision_adapter_alpha = float(args.decision_rank * 2)
+    if args.start_layer_fraction is not None:
+        cfg.lora.start_layer_fraction = float(args.start_layer_fraction)
+        cfg.decision.decision_adapter_start_layer_fraction = float(args.start_layer_fraction)
     model = AffectiveQwen3ForCausalLM.from_pretrained_v03(cfg, checkpoint_path_or_dir=ckpt_path)
 
     print("[Align] Caching naturally appraised mood states...", flush=True)

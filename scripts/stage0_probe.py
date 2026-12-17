@@ -14,7 +14,7 @@ import torch
 
 from affective_llm.config import AffectiveConfig
 from affective_llm.data import build_stage0_probing_corpus
-from affective_llm.dynamic_lora import get_transformer_layers
+from affective_llm.dynamic_lora import get_text_config, get_transformer_layers
 from affective_llm.model import AffectiveLLM
 
 
@@ -56,7 +56,7 @@ def estimate_reasoning_head_masks(
     """Identify high-activation attention heads during multi-step reasoning prompts."""
     layers = get_transformer_layers(agent.model)
     num_layers = len(layers)
-    num_heads = int(getattr(agent.model.config, "num_attention_heads"))
+    num_heads = int(getattr(get_text_config(agent.model), "num_attention_heads"))
 
     a_start = int(num_layers * agent.config.mechanisms.attn_start_fraction)
     a_end = max(a_start + 1, int(num_layers * agent.config.mechanisms.attn_end_fraction))

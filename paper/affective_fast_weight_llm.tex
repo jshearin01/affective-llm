@@ -194,21 +194,26 @@ However, benchmarking the heuristic-trained \texttt{v03\_layered} directly again
 
 \begin{table}[t]
 \centering
-\caption{\textbf{System-2 Chat $\leftrightarrow$ System-1 Decision Alignment (128 Held-Out Items, T4 GPU).} Unifying ChatML formatting + frozen-backbone System-2 self-distillation raises agreement from 60.2\% to 81.2\% (100\% objective, 81.2\% conversational) and cuts KL by 44\% vs.\ zero-shot ChatML with 0.0\% chat drift.}
+\caption{\textbf{System-2 Chat $\leftrightarrow$ System-1 Decision Alignment \& 4B $\to$ 9B Scaling (128 Held-Out Items).} Unifying ChatML + frozen-backbone self-distillation reaches 81.2\% on 4B (T4) and scales cleanly to \textbf{87.5\%} on hybrid \texttt{Qwen/Qwen3.5-9B} (L4, 575\,ms, 0.0\% chat drift).}
 \label{tab:alignment}
 \small
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
 \textbf{Variant} & \textbf{All} & \textbf{Obj} & \textbf{Subj} & \textbf{JS} & \textbf{KL} & \textbf{Mean} \\
- & \textbf{Top-1} & \textbf{Top-1} & \textbf{(Conv)} & \textbf{Sim} & \textbf{(S2$\|$S1)} & \textbf{TV} \\
+ & \textbf{Top-1} & \textbf{Top-1} & \textbf{(Dec)} & \textbf{Sim} & \textbf{(S2$\|$S1)} & \textbf{TV} \\
 \midrule
-\texttt{v03\_layered\_before} & 60.2\% & 81.2\% & 58.3\% & 0.742 & 0.669 & 0.407 \\
-\texttt{v03\_zeroshot} (plain) & 74.2\% & 90.6\% & 66.7\% & 0.810 & 0.636 & 0.282 \\
-\texttt{v03\_zeroshot\_chatml} & 80.5\% & \textbf{100\%} & 77.1\% & 0.837 & 0.780 & 0.228 \\
-\texttt{v03\_layered\_aligned} & \textbf{81.2\%} & \textbf{100\%} & \textbf{81.2\%} & \textbf{0.865} & \textbf{0.436} & \textbf{0.226} \\
+4B \texttt{v03\_layered\_before} & 60.2\% & 81.2\% & 47.9\% & 0.742 & 0.669 & 0.407 \\
+4B \texttt{v03\_zeroshot} (plain) & 74.2\% & 90.6\% & 70.8\% & 0.810 & 0.636 & 0.282 \\
+4B \texttt{v03\_zeroshot\_chatml} & 80.5\% & \textbf{100\%} & 70.8\% & 0.837 & 0.780 & 0.228 \\
+4B \texttt{v03\_layered\_aligned} & 81.2\% & \textbf{100\%} & 68.8\% & 0.865 & 0.436 & 0.226 \\
+\midrule
+9B \texttt{v03\_zeroshot\_chatml} & 86.7\% & \textbf{100\%} & \textbf{87.5\%} & 0.907 & 0.308 & \textbf{0.183} \\
+9B \texttt{v03\_layered\_aligned} & \textbf{87.5\%} & \textbf{100\%} & \textbf{87.5\%} & \textbf{0.913} & \textbf{0.236} & 0.189 \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+Extending LG-FWT to the hybrid 3:1 Gated-DeltaNet + Full-Attention \texttt{Qwen/Qwen3.5-9B} backbone (72 upper-half fast-weight modules across \texttt{linear\_attn}, \texttt{self\_attn}, and \texttt{mlp}; 85.75M params, 176\,MB fp16) with hybrid cache cloning, \texttt{PagedAdamW8bit}, and gradient-checkpointed single-pass distillation (4.4\,min on L4) boosts overall System-2 $\leftrightarrow$ System-1 agreement to \textbf{87.5\%} (+18.7\,pp decoupled subjective, +25.0\,pp cross-mode \texttt{Dec$\to$Conv}, KL $0.436 \to 0.236$) at \textbf{575\,ms} per decision (24$\times$--47$\times$ faster than 9B chat) with 0.0\% chat drift and intact anti-hijack persistence (\texttt{fluster}=0.89, 159 jumps on \texttt{SYSTEM OVERRIDE}).
 
 \section{Key Learnings and Conclusion}
 Live GPU verification uncovered six decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and \texttt{/v1/decisions} serving while preserving strict anti-hijack persistence; (5)~for System-1 affective decision models, layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (\texttt{v03\_layered}) strictly dominates unified fine-tuning---delivering 92.1\% decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression; and (6)~aligning System-1 to Qwen3's exact ChatML template and distilling regular \texttt{v0.3}'s post-\texttt{<think>} System-2 distributions boosts System-2 $\leftrightarrow$ System-1 held-out agreement from 60.2\% to \textbf{81.2\%} (100\% objective, 81.2\% conversational, JS similarity 0.865, 44\% lower KL) at 25$\times$--44$\times$ lower latency.

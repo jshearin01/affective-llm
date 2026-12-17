@@ -76,18 +76,20 @@ Extending `AffectiveQwen3ForCausalLM` into a zero-generation **System-1 Affectiv
 
 - **92.1% decoupled social alignment:** On out-of-distribution Sam's rooftop party (trigger omitted from decision prompt), `v03_layered` swung `Noul(go?)` by **61.7 pp** (`0.824` empathetic → `0.207` angry), boosted `angry` pushback `11×` (`0.029 → 0.316`), shifted warmth from `4.01/5` to `2.31/5`, and degraded objective accuracy under `flustered` (`87.5% → 62.5%`, entropy `4.3×`).
 
-#### System-2 Chat ↔ System-1 Decision Alignment & Latency (128 Held-Out Items, T4 GPU)
+#### System-2 Chat ↔ System-1 Decision Alignment & Scaling (`4B` vs. `9B`, 128 Held-Out Items)
 
-Unifying System-1 to Qwen3's native ChatML template (`<think>\n\n</think>\n\nAnswer: [`, still **0 generated tokens**) and distilling regular `v0.3`'s post-`<think>` System-2 choice distributions across 214 disjoint training scenarios into a frozen-backbone layered adapter (`v03_decision_adapter_aligned_fp16.pt`; [`colab_outputs/alignment/alignment_report.json`](colab_outputs/alignment/alignment_report.json)):
+Unifying System-1 to Qwen3 / Qwen3.5's native ChatML template (`<think>\n\n</think>\n\nAnswer: [`, still **0 generated tokens**) and distilling regular `v0.3`'s post-`<think>` System-2 choice distributions across 214 disjoint training scenarios into a frozen-backbone layered adapter ([4B report](colab_outputs/alignment/alignment_report.json) · [9B report](colab_outputs/qwen35_9b/alignment/alignment_report.json)):
 
-| Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conversational) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `v03_layered_before` (plain + heuristic) | `60.2%` | `81.2%` | `47.9%` | `58.3%` | `0.742` | `0.669` | `0.407` | `1.38 s` |
-| `v03_zeroshot` (plain, no adapter) | `74.2%` | `90.6%` | `70.8%` | `66.7%` | `0.810` | `0.636` | `0.282` | `1.27 s` |
-| `v03_zeroshot_chatml` (ChatML, no adapter) | `80.5%` | **`100.0%`** | **`70.8%`** | `77.1%` | `0.837` | `0.780` | `0.228` | `1.38 s` |
-| **`v03_layered_aligned_chatml`** (ChatML + S2 distilled) | **`81.2%`** | **`100.0%`** | `68.8%` | **`81.2%`** | **`0.865`** | **`0.436`** | **`0.226`** | **`1.55 s`** |
+| Backbone & Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conv) | Dec → Conv | JS Sim | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **4B** `v03_layered_before` (plain + heuristic, T4) | `60.2%` | `81.2%` | `47.9%` | `58.3%` | `62.5%` | `0.742` | `0.669` | `0.407` | `1.38 s` |
+| **4B** `v03_zeroshot_chatml` (ChatML, T4) | `80.5%` | **`100.0%`** | `70.8%` | `77.1%` | `50.0%` | `0.837` | `0.780` | `0.228` | `1.38 s` |
+| **4B** `v03_layered_aligned_chatml` (T4) | `81.2%` | **`100.0%`** | `68.8%` | **`81.2%`** | `52.1%` | `0.865` | `0.436` | `0.226` | `1.55 s` |
+| **9B** `Qwen3.5-9B` `v03_zeroshot` (ChatML, L4) | `86.7%` | **`100.0%`** | **`87.5%`** | `77.1%` | **`77.1%`** | `0.907` | `0.308` | **`0.183`** | `0.67 s` |
+| **9B `Qwen3.5-9B` `v03_layered_aligned`** (L4) | **`87.5%`** | **`100.0%`** | **`87.5%`** | `79.2%` | **`77.1%`** | **`0.913`** | **`0.236`** | `0.189` | **`0.58 s`** |
 
-- **25×–44× faster than regular System-2 chat on the same T4 GPU:** `1.04–1.55 s` per decision (`2.58–3.03 s` for 3 questions sharing 1 KV-cache) vs. `30.8–45.5 s/message` for full `<think>` chat generation, with **+21.0 pp** higher System-2 agreement (`60.2% → 81.2%`), **100% objective match**, **44% lower KL** vs. zero-shot ChatML, and **0.0% chat drift**.
+- **Strong 4B → 9B scaling (`Qwen/Qwen3.5-9B` hybrid 3:1 Gated DeltaNet + Full Attention, `72` bilinear fast-weight modules, `85.75M` params):** Scaling from `Qwen3-4B` to `Qwen3.5-9B` jumped overall System-2 ↔ System-1 agreement **+6.3 pp** (`81.2% → 87.5%`), decoupled subjective agreement **+18.7 pp** (`68.8% → 87.5%`), cross-mode `Dec → Conv` **+25.0 pp** (`52.1% → 77.1%`), cut forward KL nearly in half (`0.436 → 0.236`), and ran at **`575 ms`** per System-1 decision on L4 (**24×–47× faster** than regular 9B `<think>` chat at `13.7–27.3 s`) with **0.0% chat drift**.
+- **Published 9B Weights:** [`jshearin01/affective-qwen3.5-9b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3.5-9b-lg-fwt) (`affective_weights_qwen35_9b_v03_fp16.pt` `176 MB` + `v03_decision_adapter_aligned_fp16.pt` `164 MB`).
 
 ### 3. Core Research Findings (220+ Live GPU Evaluation Turns)
 
