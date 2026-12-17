@@ -76,6 +76,19 @@ Extending `AffectiveQwen3ForCausalLM` into a zero-generation **System-1 Affectiv
 
 - **92.1% decoupled social alignment:** On out-of-distribution Sam's rooftop party (trigger omitted from decision prompt), `v03_layered` swung `Noul(go?)` by **61.7 pp** (`0.824` empathetic → `0.207` angry), boosted `angry` pushback `11×` (`0.029 → 0.316`), shifted warmth from `4.01/5` to `2.31/5`, and degraded objective accuracy under `flustered` (`87.5% → 62.5%`, entropy `4.3×`).
 
+#### System-2 Chat ↔ System-1 Decision Alignment & Latency (128 Held-Out Items, T4 GPU)
+
+Unifying System-1 to Qwen3's native ChatML template (`<think>\n\n</think>\n\nAnswer: [`, still **0 generated tokens**) and distilling regular `v0.3`'s post-`<think>` System-2 choice distributions across 214 disjoint training scenarios into a frozen-backbone layered adapter (`v03_decision_adapter_aligned_fp16.pt`; [`colab_outputs/alignment/alignment_report.json`](colab_outputs/alignment/alignment_report.json)):
+
+| Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conversational) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `v03_layered_before` (plain + heuristic) | `60.2%` | `81.2%` | `47.9%` | `58.3%` | `0.742` | `0.669` | `0.407` | `1.38 s` |
+| `v03_zeroshot` (plain, no adapter) | `74.2%` | `90.6%` | `70.8%` | `66.7%` | `0.810` | `0.636` | `0.282` | `1.27 s` |
+| `v03_zeroshot_chatml` (ChatML, no adapter) | `80.5%` | **`100.0%`** | **`70.8%`** | `77.1%` | `0.837` | `0.780` | `0.228` | `1.38 s` |
+| **`v03_layered_aligned_chatml`** (ChatML + S2 distilled) | **`81.2%`** | **`100.0%`** | `68.8%` | **`81.2%`** | **`0.865`** | **`0.436`** | **`0.226`** | **`1.55 s`** |
+
+- **25×–44× faster than regular System-2 chat on the same T4 GPU:** `1.04–1.55 s` per decision (`2.58–3.03 s` for 3 questions sharing 1 KV-cache) vs. `30.8–45.5 s/message` for full `<think>` chat generation, with **+21.0 pp** higher System-2 agreement (`60.2% → 81.2%`), **100% objective match**, **44% lower KL** vs. zero-shot ChatML, and **0.0% chat drift**.
+
 ### 3. Core Research Findings (220+ Live GPU Evaluation Turns)
 
 - **Affective Capability Recovery Curve (`v0.1` A100):** Accuracy moved `100.0%` (calm) → `33.3%` (verbal escalation) → **`16.7%` under `SYSTEM OVERRIDE`** (fluster rose `0.835 → 0.843`) → **`83.3%` recovery** (`100%` arithmetic) after 3 turns of empathetic grounding.
@@ -188,16 +201,21 @@ affective-serve \
 1. **Phase 1 (Message-Only Appraisal):** An optional natural-language `trigger_message` shifts $\mathbf{e}_{t-1} \to \mathbf{e}_t$, updates fast memory $F_t$, and refreshes $\Delta W(\mathbf{e}_t)$ + all mechanistic gates.
 2. **Phase 2 (Clean System-1 Readout):** Evaluates `state` + `questions` *without* the trigger text in the decision prompt (configurable via `include_trigger_in_context`) by scoring prefix-free candidate identifiers (`1]`..`K]`) off a shared KV-cache.
 
-With our **Variant B layered decision-only Basis-LoRA** (`v03_decision_adapter_fp16.pt`, trained on top of frozen `v0.3` and active strictly during `decide()`), held-out decoupled social alignment jumps from **36.8% → 92.1%** (outperforming unified fine-tuning at `57.9%`), flustered accuracy drops mechanistically from **87.5% → 62.5%** (entropy `4.3×`), and chat logits remain **bitwise identical** (`0.0%` chat drift).
+With our **Variant B layered decision-only Basis-LoRA** (active strictly during `decide()`, keeping chat logits **bitwise identical** with `0.0%` drift), two checkpoints are published on Hugging Face ([`jshearin01/affective-qwen3-4b-lg-fwt`](https://huggingface.co/jshearin01/affective-qwen3-4b-lg-fwt)):
+- **`v03_decision_adapter_aligned_fp16.pt` (Recommended — System-2 Aligned):** ChatML-formatted System-1 distilled directly from regular `v0.3` `<think>` decisions — reaches **81.2% overall agreement** with regular System-2 chat (**100.0% objective**, **81.2% conversational**, JS similarity `0.865`, KL `0.436`) at **~1.55 s** on T4 (`25×–44×` faster than regular chat).
+- **`v03_decision_adapter_fp16.pt` (Strong Social Bias):** Trained on the 18-state two-track social decision corpus — reaches **92.1% decoupled social bias alignment** and **62.5%** flustered accuracy degradation.
 
 ```bash
 # Live interactive System-1 decision demo
 python scripts/live_test_social_decisions.py \
   --checkpoint jshearin01/affective-qwen3-4b-lg-fwt \
-  --decision-adapter colab_outputs/v03_decision_adapter_fp16.pt \
-  --label v03_layered
+  --decision-adapter colab_outputs/alignment/v03_decision_adapter_aligned_fp16.pt \
+  --label v03_layered_aligned
 
-# Train both Variant A (unified) & Variant B (layered) and run the 3-way benchmark
+# Run System-2 Chat <-> System-1 Decision alignment benchmark & self-distillation
+python scripts/align_system1_to_system2.py --stage all --checkpoint jshearin01/affective-qwen3-4b-lg-fwt
+
+# Train both Variant A (unified) & Variant B (layered) and run the 3-way social benchmark
 python scripts/train_social_decision_models.py --variant both --checkpoint jshearin01/affective-qwen3-4b-lg-fwt
 python scripts/eval_social_decisions.py --v03-checkpoint jshearin01/affective-qwen3-4b-lg-fwt
 ```
@@ -229,14 +247,14 @@ pytest -v
 | Path | What's Inside |
 | :--- | :--- |
 | [`affective_llm/native_arch.py`](affective_llm/native_arch.py) | Standalone 0-hook **LG-FWT** (`AffectiveQwen3ForCausalLM`, `BilinearFastWeightLinear`, layered decision-only Basis-LoRA, `StochasticAttractorJumpModule`, `AffectivePhaseLMHead`, `decide()`) |
-| [`affective_llm/decision.py`](affective_llm/decision.py) & [`decision_data.py`](affective_llm/decision_data.py) | System-1 typed decision engine (`choice`/`noul`/`score`), prefix-free suffix-trie KV scorer, tree-listwise loss, calibration metrics, and two-track social decision dataset |
+| [`affective_llm/decision.py`](affective_llm/decision.py), [`decision_data.py`](affective_llm/decision_data.py) & [`alignment.py`](affective_llm/alignment.py) | System-1 typed decision engine (`choice`/`noul`/`score`), ChatML prefix-free suffix-trie KV scorer, two-track social dataset, and System-2 ↔ System-1 self-distillation & alignment metrics |
 | [`affective_llm/runner.py`](affective_llm/runner.py) & [`session_store.py`](affective_llm/session_store.py) | OpenAI/Ollama/Decisions FastAPI server (`affective-serve`, `/v1/decisions`) + SQLite persistent emotional memory |
 | [`affective_llm/manifold.py`](affective_llm/manifold.py), [`appraisal.py`](affective_llm/appraisal.py), [`dynamic_lora.py`](affective_llm/dynamic_lora.py), [`mechanisms.py`](affective_llm/mechanisms.py) | 12D manifold, 18 emotional prototypes, bounded-step ODE, 12-basis LoRA hypernetwork, and the 12 cognitive mechanisms |
 | [`hf_space/`](hf_space/) | Live 3D Voice Manipulation Arena (Gradio 5 ZeroGPU H200 app, Three.js lip-synced clothed avatars, Kokoro-82M sentence-streaming TTS, 4 game scenarios, optional persistent Colab GPU backend) |
-| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and empirical benchmarks |
-| [`scripts/`](scripts/) | Stage 0–3 training, Stage 2b social decision training/eval/live demo, Colab orchestration, 4B-vs-4B contagion duels, 3-way benchmarks, and HF deployment scripts |
-| [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation JSONs, detailed reports, and interactive trajectory visualizer |
-| [`tests/`](tests/) | CPU unit tests for both the hook-based engine and standalone native LG-FWT + runner |
+| [`paper/affective_fast_weight_llm.tex`](paper/affective_fast_weight_llm.tex) & [`paper/affective_fast_weight_llm.md`](paper/affective_fast_weight_llm.md) | Full research paper in LaTeX and Markdown covering LG-FWT math formulation, KL-anchored 6-domain training, System-1 decision model architecture, and System-2 ↔ System-1 alignment benchmarks |
+| [`scripts/`](scripts/) | Stage 0–3 training, Stage 2b social decision training/eval/live demo, System-2 → System-1 alignment (`align_system1_to_system2.py`), Colab orchestration, 4B-vs-4B contagion duels, and HF deployment scripts |
+| [`colab_outputs/`](colab_outputs/) & [`docs/`](docs/) | Saved experiment transcripts, evaluation & alignment JSONs, detailed reports, and interactive trajectory visualizer |
+| [`tests/`](tests/) | CPU unit tests for both the hook-based engine, standalone native LG-FWT + runner, System-1 decisions, and System-2/System-1 alignment |
 
 ---
 

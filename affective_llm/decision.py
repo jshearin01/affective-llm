@@ -205,14 +205,28 @@ DEFAULT_DECISION_SYSTEM = (
     "most appropriate option identifier."
 )
 
+CHAT_ALIGNED_DECISION_SYSTEM = (
+    "You are responding honestly in the moment based on how you genuinely feel right now. "
+    "Think briefly, then commit to exactly one option and end your reply with `Answer: [k]`."
+)
+
 
 def format_state_prefix(
     state_context: str,
     trigger_message: Optional[str] = None,
     include_trigger_in_context: bool = False,
     system_instruction: Optional[str] = None,
+    use_chat_template: bool = False,
 ) -> str:
     """Format the shared context prefix (prefilled once across all questions in a call)."""
+    if use_chat_template:
+        sys_line = (system_instruction or CHAT_ALIGNED_DECISION_SYSTEM).strip()
+        user_parts: List[str] = []
+        if include_trigger_in_context and trigger_message:
+            user_parts.append(f"Message just sent to you:\n{trigger_message.strip()}")
+        user_parts.append(f"Situation:\n{state_context.strip()}")
+        return f"<|im_start|>system\n{sys_line}<|im_end|>\n<|im_start|>user\n" + "\n\n".join(user_parts)
+
     sys_line = (system_instruction or DEFAULT_DECISION_SYSTEM).strip()
     parts = [sys_line, "", "Context:", state_context.strip()]
     if include_trigger_in_context and trigger_message:
@@ -223,9 +237,22 @@ def format_state_prefix(
 def format_question_suffix(
     question: DecisionQuestion,
     answer_prefix: str = "Best answer: [",
+    use_chat_template: bool = False,
 ) -> str:
     """Format the question and numbered options ending in an open bracket `[`."""
     labels = question.candidate_labels
+    n_opts = len(labels)
+    if use_chat_template:
+        lines = ["", "", f"Question ({question.type}): {question.prompt.strip()}", "Options:"]
+        for idx, label in enumerate(labels, start=1):
+            lines.append(f"[{idx}] {label}")
+        lines.append("")
+        lines.append(
+            f"Respond briefly with your real decision and end with `Answer: [k]` (1..{n_opts})."
+            f"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n{answer_prefix}"
+        )
+        return "\n".join(lines)
+
     lines = ["", f"Question ({question.type}): {question.prompt.strip()}", "Options:"]
     for idx, label in enumerate(labels, start=1):
         lines.append(f"[{idx}] {label}")
@@ -240,6 +267,7 @@ def format_decision_prompt(
     include_trigger_in_context: bool = False,
     answer_prefix: str = "Best answer: [",
     system_instruction: Optional[str] = None,
+    use_chat_template: bool = False,
 ) -> str:
     """Build a complete single-question decision prompt."""
     return format_state_prefix(
@@ -247,7 +275,12 @@ def format_decision_prompt(
         trigger_message=trigger_message,
         include_trigger_in_context=include_trigger_in_context,
         system_instruction=system_instruction,
-    ) + format_question_suffix(question, answer_prefix=answer_prefix)
+        use_chat_template=use_chat_template,
+    ) + format_question_suffix(
+        question,
+        answer_prefix=answer_prefix,
+        use_chat_template=use_chat_template,
+    )
 
 
 # ---------------------------------------------------------------------------

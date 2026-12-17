@@ -148,6 +148,8 @@ class DecisionConfig:
     """Configuration for System-1 affective decision model readout & layered adapter."""
 
     answer_prefix: str = "Best answer: ["
+    chat_answer_prefix: str = "Answer: ["
+    use_chat_template: bool = True  # Align System-1 ChatML template 1-to-1 with regular System-2 chat
     suffix_close: str = "]"
     default_temperature: float = 1.0  # Baseline neutral calibration temperature
     enable_readout_jump: bool = True  # Allow fluster jitter/jump on readout token in System-1 pass

@@ -187,8 +187,31 @@ Table~\ref{tab:decisions} reveals a sharp architectural divergence between unifi
   \item \textbf{Live interactive swings (Table~\ref{tab:party_live}):} On out-of-distribution Sam's rooftop party (trigger excluded), \texttt{v03\_layered} swings binary \texttt{noul} willingness by \textbf{61.7\,pp} ($0.824 \to 0.207$), boosts \texttt{angry} pushback probability $11\times$ ($0.029 \to 0.316$), shifts ordinal warmth from $4.01/5$ to $2.31/5$, and on an objective dinner-constraint puzzle explodes entropy $170\times$ under \texttt{flustered} ($0.006 \to 1.028$, spilling 38.5\% probability mass onto wrong restaurants).
 \end{itemize}
 
+\subsection{System-2 Chat $\to$ System-1 Decision Alignment \& Latency}
+Comparing the latency of System-1 \texttt{decide()} against full System-2 \texttt{generate()} on the same Tesla T4 GPU shows a \textbf{25$\times$--44$\times$ speedup}: a single System-1 decision runs in \textbf{1.04--1.55\,s} (0 generated tokens; 1.55--1.80\,s including Phase~1 appraisal; 2.58--3.03\,s for 3 questions sharing 1 KV-cache), versus \textbf{30.8--45.5\,s/message} for regular System-2 chat with \texttt{<think>} reasoning (\texttt{compare\_all\_three.json}, \texttt{agent\_duel\_results.json}).
+
+However, benchmarking the heuristic-trained \texttt{v03\_layered} directly against regular \texttt{v0.3} System-2 chat choices across 128 held-out items (32 objective across 4 moods + 48 decoupled subjective + 48 conversational subjective across 8 moods; \texttt{alignment\_report.json}) initially revealed only 60.2\% top-1 agreement (Mean TV 0.407, entropy 0.80 vs.\ System-2's 0.17). We diagnosed two root causes: (1)~raw plain-text decision formatting differed from Qwen3's ChatML template used by regular chat, and (2)~soft synthetic training targets over-steered decoupled subjective bias relative to regular \texttt{v0.3}. Unifying System-1 to Qwen3's exact ChatML prefix ending in \texttt{<think>\textbackslash n\textbackslash n</think>\textbackslash n\textbackslash nAnswer: [} (still 0 generated tokens) and distilling regular \texttt{v0.3}'s exact post-\texttt{<think>} choice distributions across 214 strictly disjoint training items into a frozen-backbone layered adapter (\texttt{v03\_decision\_adapter\_aligned\_fp16.pt}, 3 epochs on T4, loss $0.597 \to 0.365$, $\mathcal{L}_{\text{orth}}=0.0002$) closes the gap dramatically (Table~\ref{tab:alignment}):
+
+\begin{table}[t]
+\centering
+\caption{\textbf{System-2 Chat $\leftrightarrow$ System-1 Decision Alignment (128 Held-Out Items, T4 GPU).} Unifying ChatML formatting + frozen-backbone System-2 self-distillation raises agreement from 60.2\% to 81.2\% (100\% objective, 81.2\% conversational) and cuts KL by 44\% vs.\ zero-shot ChatML with 0.0\% chat drift.}
+\label{tab:alignment}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Variant} & \textbf{All} & \textbf{Obj} & \textbf{Subj} & \textbf{JS} & \textbf{KL} & \textbf{Mean} \\
+ & \textbf{Top-1} & \textbf{Top-1} & \textbf{(Conv)} & \textbf{Sim} & \textbf{(S2$\|$S1)} & \textbf{TV} \\
+\midrule
+\texttt{v03\_layered\_before} & 60.2\% & 81.2\% & 58.3\% & 0.742 & 0.669 & 0.407 \\
+\texttt{v03\_zeroshot} (plain) & 74.2\% & 90.6\% & 66.7\% & 0.810 & 0.636 & 0.282 \\
+\texttt{v03\_zeroshot\_chatml} & 80.5\% & \textbf{100\%} & 77.1\% & 0.837 & 0.780 & 0.228 \\
+\texttt{v03\_layered\_aligned} & \textbf{81.2\%} & \textbf{100\%} & \textbf{81.2\%} & \textbf{0.865} & \textbf{0.436} & \textbf{0.226} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \section{Key Learnings and Conclusion}
-Live GPU verification uncovered five decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and \texttt{/v1/decisions} serving while preserving strict anti-hijack persistence; and (5)~for System-1 affective decision models, layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (\texttt{v03\_layered}) strictly dominates unified fine-tuning---delivering 92.1\% decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression.
+Live GPU verification uncovered six decisive engineering insights: (1)~restoring Qwen3's \texttt{top\_k=20} filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100\% fluent; (2)~matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only jitter preserves clean prefill KV-caches; (3)~forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage; (4)~combining a hook-free standalone \texttt{LG-FWT} with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and \texttt{/v1/decisions} serving while preserving strict anti-hijack persistence; (5)~for System-1 affective decision models, layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (\texttt{v03\_layered}) strictly dominates unified fine-tuning---delivering 92.1\% decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression; and (6)~aligning System-1 to Qwen3's exact ChatML template and distilling regular \texttt{v0.3}'s post-\texttt{<think>} System-2 distributions boosts System-2 $\leftrightarrow$ System-1 held-out agreement from 60.2\% to \textbf{81.2\%} (100\% objective, 81.2\% conversational, JS similarity 0.865, 44\% lower KL) at 25$\times$--44$\times$ lower latency.
 
 \begin{thebibliography}{8}
 \bibitem{schmidhuber1992} J.~Schmidhuber. Learning to control fast-weight memories. \textit{Neural Computation}, 1992.

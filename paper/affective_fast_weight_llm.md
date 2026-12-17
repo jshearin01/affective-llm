@@ -162,17 +162,38 @@ Key findings from the 3-way System-1 decision benchmark:
 - **Mechanistic error and calibration curves:** On held-out objective social constraints, `v03_layered` maintains `87.5%` accuracy with sharp calibration under `hyperfocused` (Brier `0.1143`, gap `-0.006`), exhibits positive overconfidence under `proud_hubristic` (conf `0.921`, gap `+0.046`, lowest entropy `0.217`), exhibits strong self-doubt under `ashamed_guilty` (conf `0.621`, entropy `0.873`), and degrades to **`62.5%` accuracy under `flustered`** (12 jumps, conf `0.480`, entropy `1.078`, Brier `0.5249`)—genuinely making wrong decisions under pressure.
 - **Live interactive swings:** On out-of-distribution Sam's rooftop party (trigger excluded), `v03_layered` swings binary `noul` willingness by **61.7 percentage points** (`0.824 → 0.207`), boosts `angry` pushback probability `11×` (`0.029 → 0.316`), shifts ordinal warmth from `4.01/5` to `2.31/5`, and on an objective dinner-constraint puzzle explodes entropy `170×` under `flustered` (`0.006 → 1.028`, spilling `38.5%` probability mass onto wrong restaurants).
 
+### 4.5 System-2 Chat → System-1 Decision Alignment & Latency
+
+Comparing System-1 `decide()` against full System-2 `generate()` on the exact same Colab Tesla T4 GPU shows a **25×–44× speedup**: a single System-1 decision runs in **1.04–1.55 s** (0 generated tokens; `1.55–1.80 s` including Phase 1 appraisal; `2.58–3.03 s` for 3 questions sharing 1 KV-cache), compared to **30.8–45.5 s/message** for regular System-2 chat with `<think>` reasoning (`compare_all_three.json`, `agent_duel_results.json`).
+
+However, benchmarking the heuristic-trained `v03_layered` directly against regular `v0.3` System-2 chat choices across **128 held-out items** (32 objective social constraints across 4 moods + 48 decoupled subjective dilemmas + 48 conversational subjective dilemmas across 8 moods; `colab_outputs/alignment/alignment_report.json`) initially revealed only `60.2%` top-1 agreement (`Mean TV = 0.407`, System-1 entropy `0.80` vs. System-2's `0.17`). Diagnosing the gap uncovered two root causes: (1) raw plain-text decision formatting differed from Qwen3's ChatML chat template used by regular `v0.3`, and (2) soft synthetic heuristic targets over-steered decoupled subjective bias relative to regular `v0.3`.
+
+Unifying System-1 to Qwen3's exact ChatML prefix ending in `<think>\n\n</think>\n\nAnswer: [` (`use_chat_template=True`, still 0 generated tokens with shared-state KV caching) and distilling regular `v0.3`'s exact post-`<think>` choice distributions across 214 strictly disjoint training items into a frozen-backbone layered adapter (`v03_decision_adapter_aligned_fp16.pt`, 3 epochs on T4, distillation loss `0.597 → 0.365`, $\mathcal{L}_{\text{orth}} = 0.0002$) closes the alignment gap dramatically:
+
+#### Table 5: System-2 Chat ↔ System-1 Decision Alignment (128 Held-Out Items, Colab Tesla T4)
+
+| Variant | Overall Top-1 vs. S2 | Objective Top-1 | Subj (Decoupled) | Subj (Conversational) | JS Similarity | KL(`S2 \|\| S1`) | Mean TV | S1 Latency |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `v03_layered_before` (plain + heuristic) | 60.2% | 81.2% | 47.9% | 58.3% | 0.742 | 0.669 | 0.407 | 1.38 s |
+| `v03_zeroshot` (plain, no adapter) | 74.2% | 90.6% | 70.8% | 66.7% | 0.810 | 0.636 | 0.282 | 1.27 s |
+| `v03_zeroshot_chatml` (ChatML, no adapter) | 80.5% | **100.0%** | **70.8%** | 77.1% | 0.837 | 0.780 | 0.228 | 1.38 s |
+| **`v03_layered_aligned_chatml`** (ChatML + S2 distilled) | **81.2%** | **100.0%** | 68.8% | **81.2%** | **0.865** | **0.436** | **0.226** | 1.55 s |
+
+- **+21.0 pp overall Top-1 agreement** vs. the previous heuristic-trained layered adapter (`60.2% → 81.2%`), with **100.0% exact match (32/32)** on held-out objective social constraints (`KL: 0.471 → 0.051`, `TV: 0.236 → 0.041`) and **81.2%** on conversational subjective dilemmas (`JS Sim 0.884`, `KL 0.312`).
+- **44% lower forward KL** than zero-shot ChatML (`0.780 → 0.436`) while matching System-2's decoupled emotion-bias rate identically (`34.2%` vs. `34.2%`) and guaranteeing **0.0% chat regression** (`v0.3` 100% frozen).
+
 ---
 
 ## 5. Key Learnings and Conclusion
 
-Live GPU verification uncovered five decisive engineering insights:
+Live GPU verification uncovered six decisive engineering insights:
 
 1. Restoring Qwen3's `top_k=20` filter before nucleus sampling eliminates multilingual tail leakage under flattened flustered logits ($T_{\text{eff}} \approx 1.55$), keeping 561-jump replies 100% fluent.
 2. Matching exact $0.35\|\mathbf{h}\|_2$ jump norms and decode-only (or final-readout-only) jitter preserves clean prefill KV-caches.
 3. Forward KL anchoring on balanced 6-domain data eliminates cross-domain leakage.
 4. Combining a hook-free standalone `LG-FWT` with a thin OpenAI/Ollama/SQLite runner unlocks production multi-user batching and `/v1/decisions` serving while preserving strict anti-hijack persistence.
 5. For System-1 affective decision models, **layering a dedicated decision-only Basis-LoRA on top of a frozen affective chat backbone (`v03_layered`) strictly dominates unified fine-tuning**—delivering `92.1%` decoupled social bias alignment, authentic fluster-induced decision degradation, and guaranteed zero chat regression.
+6. **Aligning System-1 to Qwen3's native ChatML template and distilling regular `v0.3`'s post-`<think>` System-2 distributions** boosts held-out System-2 ↔ System-1 agreement from `60.2%` to **`81.2%`** (`100.0%` objective, `81.2%` conversational, JS similarity `0.865`, `44%` lower KL) at **25×–44× lower latency** with zero chat drift.
 
 ---
 

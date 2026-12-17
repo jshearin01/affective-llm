@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 checkpoints/
 colab_outputs/*.pt
+colab_outputs/**/*.pt
 *.tar.gz
 .DS_Store
 

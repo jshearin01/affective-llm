@@ -1786,6 +1786,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         apply_confidence_scale: bool = True,
         apply_learned_temperature: bool = True,
         skip_affective_modulation: bool = False,
+        decision_mode: bool = True,
         max_length: int = 2048,
     ) -> Tuple[torch.Tensor, torch.Tensor, List[PacingPlan], List[Dict[str, Any]]]:
         """Differentiable prefix-free suffix-trie scoring over candidate identifiers (`1]`..`K]`).
@@ -1817,7 +1818,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 affective_state=affective_state,
                 update_limbic_state=False,
                 use_cache=True,
-                decision_mode=True,
+                decision_mode=decision_mode,
                 enable_readout_jump=enable_readout_jump,
                 skip_affective_modulation=skip_affective_modulation,
             )
@@ -1833,7 +1834,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 affective_state=affective_state,
                 update_limbic_state=False,
                 use_cache=True,
-                decision_mode=True,
+                decision_mode=decision_mode,
                 enable_readout_jump=enable_readout_jump,
                 skip_affective_modulation=skip_affective_modulation,
             )
@@ -1897,7 +1898,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                 update_limbic_state=False,
                 use_cache=True,
                 skip_routing_refresh=False,
-                decision_mode=True,
+                decision_mode=decision_mode,
                 enable_readout_jump=False,  # Jump fires once on readout prefill, not per-branch
                 skip_affective_modulation=skip_affective_modulation,
             )
@@ -1931,6 +1932,18 @@ class AffectiveQwen3ForCausalLM(nn.Module):
 
         return cand_lp, prefill_out.logits, prefill_out.pacing_plans, prefill_out.lora_telemetry
 
+    def _use_decision_chat_template(self) -> bool:
+        return bool(
+            self.config.decision.use_chat_template
+            and hasattr(self.tokenizer, "apply_chat_template")
+            and getattr(self.tokenizer, "chat_template", None)
+        )
+
+    def _decision_answer_prefix(self) -> str:
+        if self._use_decision_chat_template():
+            return self.config.decision.chat_answer_prefix
+        return self.config.decision.answer_prefix
+
     @torch.no_grad()
     def decide(
         self,
@@ -1963,6 +1976,8 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             if include_trigger_in_context is None
             else bool(include_trigger_in_context)
         )
+        use_chat_tpl = self._use_decision_chat_template()
+        ans_prefix = self._decision_answer_prefix()
 
         if affective_state is None:
             if self._standalone_state is None:
@@ -1994,6 +2009,7 @@ class AffectiveQwen3ForCausalLM(nn.Module):
             trigger_message=trigger_message,
             include_trigger_in_context=inc_trigger,
             system_instruction=system_instruction,
+            use_chat_template=use_chat_tpl,
         )
         prefix_ids, prefix_mask = self._tokenize_batch([prefix_str], max_length=max_length, pad_left=False)
         prefix_pos = torch.arange(prefix_ids.shape[1], device=self.device, dtype=torch.long).unsqueeze(0)
@@ -2014,7 +2030,11 @@ class AffectiveQwen3ForCausalLM(nn.Module):
 
         decisions: List[QuestionDecision] = []
         for q in parsed_questions:
-            suffix_str = format_question_suffix(q, answer_prefix=self.config.decision.answer_prefix)
+            suffix_str = format_question_suffix(
+                q,
+                answer_prefix=ans_prefix,
+                use_chat_template=use_chat_tpl,
+            )
             cand_lp, _, _, _ = self.score_decision_candidates(
                 prompts=[suffix_str],
                 affective_state=st,
@@ -2067,6 +2087,8 @@ class AffectiveQwen3ForCausalLM(nn.Module):
         bsz = len(items)
         assert affective_state.batch_size == bsz
         affective_state.reset_turn_counters()
+        use_chat_tpl = self._use_decision_chat_template()
+        ans_prefix = self._decision_answer_prefix()
 
         # Phase 1: Fused batched appraisal for all items providing a trigger_message
         trig_indices: List[int] = []
@@ -2121,8 +2143,9 @@ class AffectiveQwen3ForCausalLM(nn.Module):
                         question=qs[0],
                         trigger_message=it.get("trigger_message"),
                         include_trigger_in_context=inc,
-                        answer_prefix=self.config.decision.answer_prefix,
+                        answer_prefix=ans_prefix,
                         system_instruction=it.get("system_instruction"),
+                        use_chat_template=use_chat_tpl,
                     )
                 )
             cand_lp, _, plans, lora_tels = self.score_decision_candidates(
